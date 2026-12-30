@@ -98,4 +98,4 @@ docker run -p 4321:4321 -v receipts-data:/data --env-file .env receipts
 - One owner per business; no password reset or incoming email reading yet.
 - One server with local SQLite files, suited to a small number of businesses.
 - Instructions and replies go to the model provider you configure; client addresses and message text go to the email provider.
-- Optional tracing: set `FI_API_KEY` and `FI_SECRET_KEY`. Not yet verified against a live account.
+- Optional tracing: set `FI_API_KEY` and `FI_SECRET_KEY`. Each agent run appears in Future AGI as its own trace (projects `Planner` and `Collector`), with outbox events under `receipts`.
