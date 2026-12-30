@@ -92,7 +92,7 @@ With `FI_API_KEY` and `FI_SECRET_KEY` set, agent runs, reply decisions and outbo
 
 ## Limits
 
-- Real email delivery is tested against a stand-in provider only, not yet with a real Resend account. The Dockerfile has not been built yet.
+- Real email has been checked with one Resend send to the account owner's own inbox. Sending to clients needs a verified domain. The Dockerfile has not been built yet.
 - No password reset, no second user per business, no incoming email reading.
 - One server and local SQLite files: suited to a small number of businesses.
 - A free model tier rate-limits quickly; the app waits and retries, which is visible.
