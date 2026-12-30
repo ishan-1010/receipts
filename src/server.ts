@@ -74,7 +74,8 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
   db.exec("CREATE TABLE IF NOT EXISTS holder (one INTEGER PRIMARY KEY, pid INTEGER NOT NULL)");
 
   let worker: ChildProcess;
-  let kills = 0, closing = false;
+  let closing = false;
+  const killLog: { jobId: string | null; done: number }[] = [];
   const startWorker = () => {
     worker = spawn(process.execPath, ["--import", "tsx", opts.workerScript ?? "src/worker.ts"],
       { env: { ...process.env, RECEIPTS_DB: dbPath }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
@@ -90,7 +91,8 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
       invoices: d.listInvoices(db).map((i) => ({ ...i, outstandingPaise: d.outstandingPaise(db, i.id), payments: payments.filter((p) => p.invoiceId === i.id) })),
       messages, queue: d.listQueue(db), items: listItems(db), jobs: listJobs(db),
       replies: all(db, "SELECT * FROM replies ORDER BY receivedAt"),
-      workerPid: worker.pid, lockPid: all(db, "SELECT pid FROM holder")[0]?.pid ?? null, kills,
+      workerPid: worker.pid, lockPid: all(db, "SELECT pid FROM holder")[0]?.pid ?? null, kills: killLog.length, killLog,
+      today: today(),
       committedMessages: messages.length,
       duplicateAttemptsBlocked: d.blockedAttempts(db),
     };
@@ -106,7 +108,13 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
       if (req.method !== "POST") return void reply(404, { error: "not found" });
       // A browser cannot send this content type to another site without permission, which blocks cross-site posts.
       if (!req.headers["content-type"]?.startsWith("application/json")) return void reply(415, { error: "send JSON" });
-      if (req.url === "/kill") { kills++; worker.kill("SIGKILL"); return void reply(200, { kills }); }
+      if (req.url === "/kill") {
+        // Remember how far the latest job had got, so the screen can show where the kill landed.
+        const jobId = listJobs(db).at(-1)?.id ?? null;
+        killLog.push({ jobId, done: listItems(db).filter((i) => i.jobId === jobId && i.status !== "todo").length });
+        worker.kill("SIGKILL");
+        return void reply(200, { kills: killLog.length });
+      }
       const handler = Object.hasOwn(post, req.url!) ? post[req.url!] : undefined;
       if (!handler) return void reply(404, { error: "not found" });
       reply(200, handler(db, await body(req)));

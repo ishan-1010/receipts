@@ -43,6 +43,10 @@ test("the KILL button replaces the worker and the job still completes", async ()
   await s.post("/kill", {});
   const done = await s.until(jobDone);
   assert.equal(done.kills, 1);
+  assert.equal(done.killLog.length, 1);
+  assert.equal(done.killLog[0].jobId, done.jobs[0].id);
+  assert.ok(done.killLog[0].done >= 1 && done.killLog[0].done < 4);
+  assert.match(done.today, /^\d{4}-\d{2}-\d{2}$/);
   assert.notEqual(done.workerPid, before.workerPid);
   assert.equal(done.committedMessages, 3);
 });
