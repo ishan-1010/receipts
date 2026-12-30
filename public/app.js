@@ -1,4 +1,6 @@
 const $ = (id) => document.getElementById(id);
+// Adding ?demo to the address shows the controls used to demonstrate recovery and to play the client.
+const demo = new URLSearchParams(location.search).has("demo");
 // All text goes in through textContent, so client names and replies can never become markup.
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const rupees = (paise) => "₹" + (paise / 100).toLocaleString("en-IN");
@@ -14,7 +16,7 @@ const HELP = {
   mark_paid: "Record the payment on the invoice once it reaches you, then dismiss this.",
   dispute: "Confirming marks the invoice disputed and stops follow-ups until you resolve it.",
   discount: "Answer the client yourself, then dismiss this.",
-  unclear: "The agent would not guess what this means.",
+  unclear: "This one needs your reading.",
   final_notice: "Final notices are only sent when you approve them.",
 };
 const INTENT = { paid_claim: "Payment claim", promise: "Promise to pay", dispute: "Dispute", discount_request: "Discount request", question: "Question", unclear: "Needs a person" };
@@ -93,8 +95,7 @@ function receipt(m) {
     ["Due date", date(r.dueDate)],
     ["Approved wording", TEMPLATE[r.template] ?? r.template],
     ["Sent because", r.jobId ? "your instruction" : r.approvedQueueItem ? "you approved it" : "the client replied"],
-    ["Repeats blocked", String(m.blockedRetries)],
-    ["Reference", m.key],
+    ...(demo ? [["Repeats blocked", String(m.blockedRetries)], ["Reference", m.key]] : []),
   ];
   const proof = el("details", { open: open.has(m.key) }, el("summary", {}, "View receipt"),
     el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
@@ -113,13 +114,13 @@ function renderRun(down) {
   const crashes = state.killLog.filter((k) => k.jobId === job.id);
   const sent = items.filter((i) => i.note === "sent").length;
   let title;
-  if (down && crashes.length && job.status !== "done") title = "The agent crashed. Restarting, and it will pick up where it stopped.";
+  if (down && job.status !== "done") title = "Interrupted. Resuming where it stopped.";
   else if (job.status === "planning") title = "Reading your ledger and planning";
   else if (job.status === "failed") title = job.note.startsWith("planning failed") ? "Planning did not finish, so nothing was sent. Try again." : `Not done: ${job.note}`;
   else if (job.status === "ready") title = `Sending follow-ups, ${done} of ${items.length}`;
   else if (!items.length) title = "No invoice matched, so nothing was sent";
   else title = `Done. ${plural(sent, "follow-up")} sent${items.length > sent ? `, ${items.length - sent} held for you or skipped` : ""}.`;
-  if (job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
+  if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
   $("runTitle").textContent = title;
   $("runSub").textContent = `“${job.instruction}”` + (job.status !== "failed" && job.note ? ` Left out: ${job.note.split("\n").join("; ")}` : "");
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
@@ -131,7 +132,7 @@ function renderRun(down) {
       el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: "hint" }, label));
   });
   // Insert from the end so earlier positions do not shift.
-  if (items.length) for (const c of [...crashes].reverse()) rows.splice(c.done, 0, el("li", { className: "crashed" }, "Crash happened here"));
+  if (demo && items.length) for (const c of [...crashes].reverse()) rows.splice(c.done, 0, el("li", { className: "crashed" }, "Crash happened here"));
   $("track").replaceChildren(...rows);
 }
 
@@ -181,8 +182,9 @@ function show(invoiceId) {
 
 function render() {
   const down = state.lockPid !== state.workerPid;
-  $("status").className = down ? "status down" : "status";
-  $("statusText").textContent = down ? "Agent restarting" : "Agent online";
+  // Say nothing while all is well.
+  $("status").hidden = !down;
+  $("statusText").textContent = "Reconnecting";
 
   const late = state.invoices.filter((i) => i.dueDate < state.today && i.outstandingPaise > 0);
   const overdue = late.filter((i) => i.status !== "disputed");
@@ -190,6 +192,7 @@ function render() {
   $("total").textContent = `${rupees(overdue.reduce((sum, i) => sum + i.outstandingPaise, 0))} overdue`;
   $("totalSub").textContent = (overdue.length ? `Across ${plural(overdue.length, "invoice")}, the oldest due on ${date(overdue.map((i) => i.dueDate).sort()[0])}.` : "Nothing is overdue. Import invoices to get started.")
     + (disputed ? ` Another ${rupees(disputed)} is in dispute.` : "");
+  $("collected").textContent = rupees(state.invoices.reduce((sum, i) => sum + i.payments.reduce((n, p) => n + p.paise, 0), 0));
   $("sent").textContent = state.committedMessages;
   $("blocked").textContent = state.duplicateAttemptsBlocked;
   $("kills").textContent = state.kills;
@@ -223,7 +226,7 @@ async function refresh() {
     const text = await (await fetch("/state")).text();
     if (text !== last) { last = text; state = JSON.parse(text); render(); }
   } catch {
-    $("status").className = "status down";
+    $("status").hidden = false;
     $("statusText").textContent = "Offline";
     last = "";
   }
@@ -243,16 +246,20 @@ for (const form of document.querySelectorAll("form[data-post]")) form.addEventLi
 for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => $(b.dataset.open).showModal();
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 for (const d of document.querySelectorAll("dialog")) d.addEventListener("close", () => document.body.append($("toast")));
-$("crash").onclick = () => call("/kill", {}, "Agent stopped. Watch it recover.");
+$("crash").onclick = () => call("/kill", {}, "Stopped. Watch it recover.");
 $("search").oninput = () => state && renderTable();
 
 const suggest = (id, input, texts) => $(id).replaceChildren(...texts.map((t) => el("button", { type: "button",
   onclick: () => { const box = document.querySelector(input); box.value = t; box.focus(); } }, t)));
-suggest("suggestions", "#instruction", [
+suggest("suggestions", "#instruction", demo ? [
   "Chase overdue invoices above ₹50,000. Leave Sharma until Monday.",
   "Remind everyone more than 30 days overdue, but skip disputes.",
   "Which client owes the least? Chase just that one.",
+] : [
+  "Chase everything more than 30 days overdue",
+  "Chase invoices above ₹50,000",
 ]);
+for (const node of document.querySelectorAll("[data-demo]")) node.hidden = !demo;
 suggest("replySuggestions", '[data-post="/reply"] input[name=text]', [
   "Already paid, mark it closed.",
   "I will pay on 5 January.",

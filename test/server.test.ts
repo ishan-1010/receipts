@@ -112,7 +112,8 @@ test("bad and cross-site requests are refused", async () => {
   assert.equal(form.status, 415);
   assert.match((await s.post("/reply", { invoiceId: "NOPE", text: "x" })).error, /unknown invoice/);
   assert.match((await s.post("/payment", { paymentId: "P", invoiceId: "INV-1", rupees: "abc", paidOn: "2026-12-30" })).error, /rupees/);
-  assert.match(await (await fetch(s.url)).text(), /Sandbox channel/);
+  assert.match(await (await fetch(s.url)).text(), /Test mode/);
+  assert.equal((await fetch(`${s.url}/?demo`)).status, 200);
   for (const [file, type] of [["/app.js", "javascript"], ["/app.css", "css"]]) {
     const res = await fetch(s.url + file);
     assert.equal(res.status, 200, file);

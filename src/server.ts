@@ -108,7 +108,8 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
   const server = createServer(async (req, res) => {
     const reply = (code: number, data: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(data));
     try {
-      const file = req.method === "GET" && Object.hasOwn(FILES, req.url!) ? FILES[req.url!] : undefined;
+      const path = req.url!.split("?")[0]!;
+      const file = req.method === "GET" && Object.hasOwn(FILES, path) ? FILES[path] : undefined;
       if (file) return void res.writeHead(200, { "content-type": `${file[1]}; charset=utf-8` }).end(readFileSync(file[0]));
       if (req.method === "GET" && req.url === "/state") return void reply(200, state());
       if (req.method !== "POST") return void reply(404, { error: "not found" });

@@ -15,7 +15,7 @@ npm run seed
 npm start               # http://127.0.0.1:4321
 ```
 
-Try `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.` and press **Simulate a crash** while it sends. Then open an invoice and receive the client reply `Already paid, mark it closed.`
+To demonstrate recovery, open `http://127.0.0.1:4321/?demo`. It adds a **Simulate a crash** button, sample instructions and sample client replies. Run `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.`, crash it while it sends, then open an invoice and save the reply `Already paid, mark it closed.`
 
 | Screen | What it is for |
 |---|---|
