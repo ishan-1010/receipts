@@ -79,6 +79,19 @@ test("approvals are safe to repeat and never move money", async () => {
   assert.equal(after.invoices.find((i: any) => i.id === "INV-1").status, "open");
 });
 
+test("only the owner can put an invoice into dispute, and can resolve it", async () => {
+  const dbPath = seeded();
+  const db = d.openDb(dbPath);
+  d.queueOwner(db, { sourceId: "r9", invoiceId: "INV-1", kind: "dispute", reason: "work incomplete" });
+  const s = await start(dbPath);
+  const status = async () => (await s.get()).invoices.find((i: any) => i.id === "INV-1").status;
+  assert.equal(await status(), "open");
+  await s.post("/approve", { id: (await s.get()).queue[0].id, approved: true });
+  assert.equal(await status(), "disputed");
+  await s.post("/resolve", { invoiceId: "INV-1" });
+  assert.equal(await status(), "open");
+});
+
 test("a final notice is not sent once the invoice is paid", async () => {
   const s = await start(seeded());
   await s.post("/instruct", { text: "chase overdue" });

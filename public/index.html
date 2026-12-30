@@ -103,12 +103,13 @@ function render(s) {
   $("pid").textContent = `worker ${s.workerPid}` + (s.lockPid !== s.workerPid ? " (waiting for the lock)" : "");
   const job = s.jobs.at(-1);
   $("job").textContent = job ? `"${job.instruction}": ${job.status}\n` + s.items.filter((i) => i.jobId === job.id).map((i) => `${i.invoiceId} ${i.action}: ${i.status} ${i.note}`).join("\n") + (job.note ? `\n\nLeft out or refused:\n${job.note}` : "") : "";
-  $("invoices").replaceChildren(...s.invoices.map((i) => el("tr", {}, ...[i.id, i.client, rupees(i.outstandingPaise), i.dueDate, i.pausedUntil ? `${i.status}, paused to ${i.pausedUntil}` : i.status].map((v) => el("td", {}, v)))));
+  $("invoices").replaceChildren(...s.invoices.map((i) => el("tr", {}, ...[i.id, i.client, rupees(i.outstandingPaise), i.dueDate, i.pausedUntil ? `${i.status}, paused to ${i.pausedUntil}` : i.status].map((v) => el("td", {}, v)),
+    ...(i.status === "disputed" ? [el("td", {}, el("button", { type: "button", onclick: () => call("/resolve", { invoiceId: i.id }) }, "Resolve"))] : []))));
   $("queue").replaceChildren(...s.queue.filter((q) => q.state === "pending" || q.state === "approved").map((q) => {
     const act = (label, approved) => el("button", { type: "button", onclick: () => call("/approve", { id: q.id, approved }) }, label);
     const buttons = [];
     if (q.kind === "final_notice") buttons.push(act("Send final notice", true));
-    if (q.kind === "dispute") buttons.push(act("Resolve dispute", true));
+    if (q.kind === "dispute") buttons.push(act("Confirm dispute", true));
     buttons.push(act("Dismiss", false));
     return el("p", {}, `${q.invoiceId} · ${q.kind.replace("_", " ")}: ${q.reason} `, ...buttons);
   }));

@@ -50,6 +50,8 @@ export function blockedReason(db: d.Db, inv: d.Invoice, day: string): string {
   if (d.outstandingPaise(db, inv.id) <= 0) return "already paid";
   if (inv.status !== "open") return inv.status;
   if (inv.pausedUntil && inv.pausedUntil >= day) return `paused until ${inv.pausedUntil}`;
+  if (d.listQueue(db).some((q) => q.invoiceId === inv.id && q.state === "pending" && q.kind !== "final_notice"))
+    return "waiting for your review of a reply";
   return "";
 }
 export const facts = (db: d.Db, inv: d.Invoice): Facts =>

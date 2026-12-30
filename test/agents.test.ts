@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chooseTone, classifyReply, handleReply } from "../src/agents.ts";
 import * as d from "../src/db.ts";
+import { blockedReason } from "../src/jobs.ts";
 import { toolModel } from "./fake.ts";
 
 const today = "2026-12-30";
@@ -66,7 +67,7 @@ test("handling a reply twice reuses the first decision and sends once", async ()
   assert.equal(await handleReply(db, reply("work is incomplete"), says(["paid_claim"])), "dispute");
   assert.equal(d.sentFor(db, "INV-1").length, 1);
   assert.equal(d.listQueue(db).length, 1);
-  assert.equal(d.getInvoice(db, "INV-1")!.status, "disputed");
+  assert.equal(d.getInvoice(db, "INV-1")!.status, "open");
 });
 
 test("a rate limit is waited out, so a reply is not misread as unclear", async () => {
@@ -78,4 +79,13 @@ test("a rate limit is waited out, so a reply is not misread as unclear", async (
   } };
   assert.equal((await classifyReply("wrong amount", deps)).intent, "dispute");
   assert.equal(runs, 3);
+});
+
+test("a dispute waits for the owner: nothing changes status, and nothing is chased meanwhile", async () => {
+  const db = fresh();
+  await handleReply(db, reply("the work was never done"), says(["dispute"]));
+  assert.equal(d.getInvoice(db, "INV-1")!.status, "open");
+  assert.match(blockedReason(db, d.getInvoice(db, "INV-1")!, today), /review/);
+  d.decide(db, d.listQueue(db)[0]!.id, "dismissed");
+  assert.equal(blockedReason(db, d.getInvoice(db, "INV-1")!, today), "");
 });

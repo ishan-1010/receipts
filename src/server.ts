@@ -24,9 +24,13 @@ function approve(db: d.Db, id: number, approved: boolean) {
   const item = d.listQueue(db).find((q) => q.id === id);
   if (!item) throw new Error("unknown queue item");
   if (approved && item.kind === "mark_paid") throw new Error("record a payment instead; an approval cannot mark an invoice paid");
+  if (approved && item.kind === "final_notice" && item.state === "pending") {
+    const held = blockedReason(db, d.getInvoice(db, item.invoiceId)!, today());
+    if (held.startsWith("waiting")) throw new Error(held);
+  }
   const state = d.decide(db, id, approved ? "approved" : "dismissed");
   if (state !== "approved") return { state };
-  if (item.kind === "dispute") d.resolveDispute(db, item.invoiceId);
+  if (item.kind === "dispute") d.markDisputed(db, item.invoiceId);
   if (item.kind === "final_notice") {
     const inv = d.getInvoice(db, item.invoiceId)!;
     const note = blockedReason(db, inv, today());
@@ -51,6 +55,11 @@ const post: Record<string, (db: d.Db, b: any) => object> = {
     return { state: d.receiveReply(db, { id: String(b.id || randomUUID()), invoiceId: String(b.invoiceId), text: String(b.text ?? "") }) };
   },
   "/approve": (db, b) => approve(db, Number(b.id), b.approved === true),
+  "/resolve": (db, b) => {
+    if (!d.getInvoice(db, String(b.invoiceId))) throw new Error("unknown invoice");
+    d.resolveDispute(db, String(b.invoiceId));
+    return { state: "resolved" };
+  },
   "/payment": (db, b) => {
     if (!/^\d+(\.\d{1,2})?$/.test(String(b.rupees))) throw new Error("rupees must be a positive number");
     return { state: d.addPayment(db, { paymentId: String(b.paymentId), invoiceId: String(b.invoiceId), paise: Math.round(Number(b.rupees) * 100), paidOn: String(b.paidOn) }) };
