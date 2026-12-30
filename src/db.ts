@@ -1,0 +1,151 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export type Db = DatabaseSync;
+export type Invoice = {
+  id: string; client: string; amountPaise: number; dueDate: string;
+  status: "open" | "paid" | "disputed"; pausedUntil: string | null;
+};
+export type Overdue = Invoice & { outstandingPaise: number; daysOverdue: number; remindersSent: number };
+export type Reply = { id: string; invoiceId: string; text: string };
+export type QueueKind = "discount" | "final_notice" | "mark_paid" | "dispute" | "unclear";
+export type QueueState = "pending" | "approved" | "fulfilled" | "dismissed";
+export type QueueItem = { id: number; sourceId: string; invoiceId: string; kind: QueueKind; reason: string; state: QueueState };
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS invoices (id TEXT PRIMARY KEY, client TEXT NOT NULL, amountPaise INTEGER NOT NULL,
+  dueDate TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', pausedUntil TEXT);
+CREATE TABLE IF NOT EXISTS payments (paymentId TEXT PRIMARY KEY, invoiceId TEXT NOT NULL, paise INTEGER NOT NULL, paidOn TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox (key TEXT PRIMARY KEY, invoiceId TEXT NOT NULL, body TEXT NOT NULL, receipt TEXT NOT NULL, sentAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blocked (key TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS replies (id TEXT PRIMARY KEY, invoiceId TEXT NOT NULL, text TEXT NOT NULL,
+  receivedAt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', intent TEXT);
+CREATE TABLE IF NOT EXISTS queue (id INTEGER PRIMARY KEY, sourceId TEXT UNIQUE NOT NULL, invoiceId TEXT NOT NULL,
+  kind TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending');
+`;
+
+export function openDb(path: string): Db {
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+const now = () => new Date().toISOString();
+const rows = <T>(db: Db, sql: string, ...args: (string | number)[]) =>
+  db.prepare(sql).all(...args).map((r) => ({ ...r }) as T);
+
+export function isDate(s: string): boolean {
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(t) && new Date(t).toISOString().startsWith(s);
+}
+
+export function addInvoice(db: Db, i: { id: string; client: string; amountPaise: number; dueDate: string }): void {
+  if (!i.id || !i.client) throw new Error("invoice id and client are required");
+  if (!Number.isSafeInteger(i.amountPaise) || i.amountPaise <= 0) throw new Error("amount must be positive whole paise");
+  if (!isDate(i.dueDate)) throw new Error("due date must be YYYY-MM-DD");
+  db.prepare("INSERT INTO invoices (id, client, amountPaise, dueDate) VALUES (?, ?, ?, ?)").run(i.id, i.client, i.amountPaise, i.dueDate);
+}
+
+export const getInvoice = (db: Db, id: string): Invoice | undefined => rows<Invoice>(db, "SELECT * FROM invoices WHERE id = ?", id)[0];
+export const listInvoices = (db: Db): Invoice[] => rows<Invoice>(db, "SELECT * FROM invoices ORDER BY id");
+
+export function outstandingPaise(db: Db, invoiceId: string): number {
+  const [r] = rows<{ left: number }>(db,
+    "SELECT amountPaise - COALESCE((SELECT SUM(paise) FROM payments WHERE invoiceId = i.id), 0) AS left FROM invoices i WHERE id = ?", invoiceId);
+  if (!r) throw new Error(`unknown invoice ${invoiceId}`);
+  return r.left;
+}
+
+export function addPayment(db: Db, p: { paymentId: string; invoiceId: string; paise: number; paidOn: string }): "added" | "duplicate" {
+  if (!p.paymentId) throw new Error("payment id is required");
+  if (!Number.isSafeInteger(p.paise) || p.paise <= 0) throw new Error("payment must be positive whole paise");
+  if (!isDate(p.paidOn)) throw new Error("payment date must be YYYY-MM-DD");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const [old] = rows<typeof p>(db, "SELECT * FROM payments WHERE paymentId = ?", p.paymentId);
+    let out: "added" | "duplicate" = "duplicate";
+    if (old) {
+      if (old.invoiceId !== p.invoiceId || old.paise !== p.paise || old.paidOn !== p.paidOn)
+        throw new Error(`payment id ${p.paymentId} already used with different details`);
+    } else {
+      const left = outstandingPaise(db, p.invoiceId);
+      if (p.paise > left) throw new Error(`overpayment: only ${left} paise is outstanding`);
+      db.prepare("INSERT INTO payments VALUES (?, ?, ?, ?)").run(p.paymentId, p.invoiceId, p.paise, p.paidOn);
+      if (p.paise === left) db.prepare("UPDATE invoices SET status = 'paid' WHERE id = ?").run(p.invoiceId);
+      out = "added";
+    }
+    db.exec("COMMIT");
+    return out;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+export const markDisputed = (db: Db, id: string): void => {
+  db.prepare("UPDATE invoices SET status = 'disputed' WHERE id = ? AND status = 'open'").run(id);
+};
+export const resolveDispute = (db: Db, id: string): void => {
+  db.prepare("UPDATE invoices SET status = 'open' WHERE id = ? AND status = 'disputed'").run(id);
+};
+export const pause = (db: Db, client: string, until: string): void => {
+  if (!isDate(until)) throw new Error("pause date must be YYYY-MM-DD");
+  db.prepare("UPDATE invoices SET pausedUntil = ? WHERE lower(client) = lower(?)").run(until, client);
+};
+
+export function listOverdue(db: Db, today: string): Overdue[] {
+  return rows<Invoice & { remindersSent: number }>(db,
+    `SELECT i.*, (SELECT COUNT(*) FROM outbox o WHERE o.invoiceId = i.id
+       AND (o.key LIKE '%:reminder:%' OR o.key LIKE '%:firm_reminder:%')) AS remindersSent
+     FROM invoices i WHERE status = 'open' AND dueDate < ? AND (pausedUntil IS NULL OR pausedUntil < ?) ORDER BY dueDate, id`,
+    today, today,
+  ).map((i) => ({
+    ...i,
+    outstandingPaise: outstandingPaise(db, i.id),
+    daysOverdue: Math.round((Date.parse(today) - Date.parse(i.dueDate)) / 86_400_000),
+  }));
+}
+
+export function send(db: Db, m: { key: string; invoiceId: string; body: string; receipt: object }): "sent" | "duplicate" {
+  const { changes } = db.prepare("INSERT OR IGNORE INTO outbox VALUES (?, ?, ?, ?, ?)")
+    .run(m.key, m.invoiceId, m.body, JSON.stringify(m.receipt), now());
+  if (changes) return "sent";
+  db.prepare("INSERT INTO blocked VALUES (?, ?)").run(m.key, now());
+  return "duplicate";
+}
+export const blockedAttempts = (db: Db): number => rows<{ n: number }>(db, "SELECT COUNT(*) AS n FROM blocked")[0]!.n;
+export const sentFor = (db: Db, invoiceId: string) =>
+  rows<{ key: string; body: string; receipt: string; sentAt: string }>(db,
+    "SELECT key, body, receipt, sentAt FROM outbox WHERE invoiceId = ? ORDER BY sentAt, key", invoiceId);
+
+export function receiveReply(db: Db, r: Reply): "received" | "duplicate" {
+  const { changes } = db.prepare("INSERT OR IGNORE INTO replies (id, invoiceId, text, receivedAt) VALUES (?, ?, ?, ?)")
+    .run(r.id, r.invoiceId, r.text, now());
+  return changes ? "received" : "duplicate";
+}
+export function nextReply(db: Db): Reply | undefined {
+  const [r] = rows<Reply>(db, "SELECT id, invoiceId, text FROM replies WHERE status <> 'done' ORDER BY receivedAt, id LIMIT 1");
+  if (r) db.prepare("UPDATE replies SET status = 'processing' WHERE id = ?").run(r.id);
+  return r;
+}
+export const finishReply = (db: Db, id: string, intent: string): void => {
+  db.prepare("UPDATE replies SET status = 'done', intent = ? WHERE id = ?").run(intent, id);
+};
+
+export const queueOwner = (db: Db, q: { sourceId: string; invoiceId: string; kind: QueueKind; reason: string }): void => {
+  db.prepare("INSERT OR IGNORE INTO queue (sourceId, invoiceId, kind, reason) VALUES (?, ?, ?, ?)")
+    .run(q.sourceId, q.invoiceId, q.kind, q.reason);
+};
+export const listQueue = (db: Db): QueueItem[] => rows<QueueItem>(db, "SELECT * FROM queue ORDER BY id");
+export function decide(db: Db, id: number, d: "approved" | "dismissed"): QueueState {
+  db.prepare("UPDATE queue SET state = ? WHERE id = ? AND state = 'pending'").run(d, id);
+  const [r] = rows<{ state: QueueState }>(db, "SELECT state FROM queue WHERE id = ?", id);
+  if (!r) throw new Error(`unknown queue item ${id}`);
+  return r.state;
+}
+export const fulfil = (db: Db, id: number): void => {
+  db.prepare("UPDATE queue SET state = 'fulfilled' WHERE id = ? AND state = 'approved'").run(id);
+};
