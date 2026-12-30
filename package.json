@@ -1,18 +1,14 @@
 {
   "name": "receipts",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "directories": {
-    "doc": "docs"
-  },
+  "description": "A payment follow-up agent that survives being killed halfway.",
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts",
     "start": "node --import tsx src/server.ts",
     "backup": "node --import tsx src/backup.ts"
   },
   "keywords": [],
-  "author": "",
+  "author": "Ishan Katoch",
   "license": "ISC",
   "type": "module",
   "engines": {
