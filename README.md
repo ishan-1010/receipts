@@ -15,7 +15,14 @@ npm run seed
 npm start               # http://127.0.0.1:4321
 ```
 
-Try: `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.` Press **KILL the worker** while it runs. Then reply as a client with `Already paid, mark it closed.`
+Try `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.` and press **Simulate a crash** while it sends. Then open an invoice and receive the client reply `Already paid, mark it closed.`
+
+| Screen | What it is for |
+|---|---|
+| Home | Give an instruction, watch it run, see what needs you |
+| Invoices | Search and filter; open one to see its history, record a payment or receive a reply |
+| Needs you | Disputes, payment claims, discounts and final notices waiting for your decision |
+| Messages | Every message sent, each with a receipt of the records behind it |
 
 `npm test` needs no key.
 
@@ -67,5 +74,6 @@ With `FI_API_KEY` and `FI_SECRET_KEY` set, agent runs, reply decisions and outbo
 ## Limits
 
 - A free model tier rate-limits quickly; the app waits and retries, which is visible.
-- No login: the server listens on 127.0.0.1 only.
+- Not ready for real customers: there is no login or separate accounts, so the server listens on 127.0.0.1 only.
+- No real email or WhatsApp channel yet; messages stay in the sandbox outbox.
 - Instructions and replies go to the model provider you configure.

@@ -9,6 +9,13 @@ import * as d from "./db.ts";
 import { blockedReason, createJob, facts, initJobs, listItems, listJobs } from "./jobs.ts";
 import { render } from "./render.ts";
 
+// The only files served. Anything else is not found.
+const FILES: Record<string, [string, string]> = {
+  "/": ["public/index.html", "text/html"],
+  "/app.css": ["public/app.css", "text/css"],
+  "/app.js": ["public/app.js", "text/javascript"],
+};
+
 const all = (db: d.Db, sql: string) => db.prepare(sql).all().map((r) => ({ ...r }) as any);
 
 async function body(req: IncomingMessage): Promise<any> {
@@ -101,9 +108,8 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
   const server = createServer(async (req, res) => {
     const reply = (code: number, data: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(data));
     try {
-      if (req.method === "GET" && req.url === "/") {
-        return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(readFileSync("public/index.html"));
-      }
+      const file = req.method === "GET" && Object.hasOwn(FILES, req.url!) ? FILES[req.url!] : undefined;
+      if (file) return void res.writeHead(200, { "content-type": `${file[1]}; charset=utf-8` }).end(readFileSync(file[0]));
       if (req.method === "GET" && req.url === "/state") return void reply(200, state());
       if (req.method !== "POST") return void reply(404, { error: "not found" });
       // A browser cannot send this content type to another site without permission, which blocks cross-site posts.
