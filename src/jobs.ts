@@ -6,6 +6,7 @@ import { chooseTone, handleReply, today, type Deps } from "./agents.ts";
 import { checkpoint } from "./checkpoint.ts";
 import * as d from "./db.ts";
 import { render, type Facts, type TemplateId } from "./render.ts";
+import { mark } from "./tracing.ts";
 
 export type Action = "reminder" | "firm_reminder" | "final_notice";
 export type Job = { id: string; instruction: string; status: "planning" | "ready" | "done" | "failed"; note: string };
@@ -90,7 +91,9 @@ async function runItem(db: d.Db, item: Item, journal: SqliteOmegaDurableTaskJour
           const skip = "skip" in draft ? draft.skip : blockedReason(db, now, today(deps));
           if (skip || "skip" in draft) return { result: (note = skip) };
           checkpoint("before_send");
-          d.send(db, { key: `${inv.id}:${item.action}:${item.round}`, invoiceId: inv.id, body: draft.body, receipt: { ...draft.receipt, jobId: item.jobId, item: item.seq } });
+          const key = `${inv.id}:${item.action}:${item.round}`;
+          const result = d.send(db, { key, invoiceId: inv.id, body: draft.body, receipt: { ...draft.receipt, jobId: item.jobId, item: item.seq } });
+          mark("outbox.send", { key, result, "output.value": draft.body });
           checkpoint("after_commit");
           return { result: (note = "sent") };
         },

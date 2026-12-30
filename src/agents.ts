@@ -2,6 +2,7 @@ import { runAgent, tool } from "@future-agi/omega-core";
 import { checkpoint } from "./checkpoint.ts";
 import * as d from "./db.ts";
 import { render, type TemplateId } from "./render.ts";
+import { mark, traced } from "./tracing.ts";
 
 export type Deps = { providerFromModel?: () => any; today?: string };
 export const INTENTS = ["paid_claim", "promise", "dispute", "discount_request", "question", "unclear"] as const;
@@ -14,11 +15,14 @@ export async function ask(name: string, instructions: string, input: string, too
   let timer: NodeJS.Timeout | undefined;
   const { providerFromModel } = deps;
   try {
-    await Promise.race([
-      runAgent({ name, instructions, model: process.env.OMEGA_MODEL || "openai:gpt-4o-mini", tools }, input,
-        { maxTurns: 8, ...(providerFromModel && { providerFromModel }) }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("model timed out")), 60_000); }),
-    ]);
+    const model = process.env.OMEGA_MODEL || "openai:gpt-4o-mini";
+    await traced(`agent.${name}`, { "input.value": input, model }, async (set) => {
+      const run = await Promise.race([
+        runAgent({ name, instructions, model, tools }, input, { maxTurns: 8, ...(providerFromModel && { providerFromModel }) }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("model timed out")), 60_000); }),
+      ]);
+      set({ "output.value": String((run as { content?: unknown }).content ?? "") });
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -65,12 +69,14 @@ export async function handleReply(db: d.Db, reply: d.Reply, deps?: Deps): Promis
   const decision = d.decideReply(db, reply.id) ?? d.decideReply(db, reply.id, await classifyReply(reply.text, deps))!;
   checkpoint("reply_decided");
   const intent = decision.intent as Intent;
+  mark("reply.decision", { "input.value": reply.text, "output.value": intent, invoice: reply.invoiceId });
   const inv = d.getInvoice(db, reply.invoiceId);
   if (!inv) throw new Error(`unknown invoice ${reply.invoiceId}`);
   const left = d.outstandingPaise(db, inv.id);
   const say = (template: TemplateId) => {
     const m = render(template, { client: inv.client, amountPaise: left, invoice: inv.id, dueDate: inv.dueDate });
-    d.send(db, { key: `${inv.id}:reply:${reply.id}`, invoiceId: inv.id, ...m });
+    const key = `${inv.id}:reply:${reply.id}`;
+    mark("outbox.send", { key, result: d.send(db, { key, invoiceId: inv.id, ...m }), "output.value": m.body });
     checkpoint("reply_sent");
   };
   const queue = (kind: d.QueueKind) => d.queueOwner(db, { sourceId: reply.id, invoiceId: inv.id, kind, reason: reply.text });

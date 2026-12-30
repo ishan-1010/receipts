@@ -4,6 +4,7 @@ import { openDb, type Db } from "./db.ts";
 import { finishJob, initJobs, listJobs, tick } from "./jobs.ts";
 import { acquireLock } from "./lock.ts";
 import { planJob } from "./planner.ts";
+import { startTracing } from "./tracing.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -25,6 +26,7 @@ export async function runWorker(dbPath: string, deps: Deps = {}): Promise<void> 
     await sleep(200);
     lock = acquireLock(`${dbPath}.lock`);
   }
+  await startTracing();
   const db = openDb(dbPath);
   initJobs(db);
   db.exec("CREATE TABLE IF NOT EXISTS holder (one INTEGER PRIMARY KEY, pid INTEGER NOT NULL)");
