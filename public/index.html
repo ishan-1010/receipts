@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Receipts</title>
+<style>
+  :root { --ink:#17211c; --muted:#5d6b63; --line:#d9dfda; --paper:#f6f7f4; --card:#fff; --accent:#1f6f50; --danger:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--paper); }
+  header { display:flex; gap:16px; align-items:center; flex-wrap:wrap; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:20px; } h2 { margin:0 0 10px; font-size:14px; }
+  .tag { border:1px solid var(--line); border-radius:99px; padding:2px 10px; font-size:12px; color:var(--muted); }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; } .stat span { font-size:12px; color:var(--muted); }
+  #kill { margin-left:auto; background:var(--danger); color:#fff; border:0; font-weight:700; font-size:16px; padding:10px 18px; }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:16px; padding:16px 24px; align-items:start; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); vertical-align:top; } th { font-size:12px; color:var(--muted); }
+  input, textarea, select, button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; }
+  button { cursor:pointer; background:var(--card); } button.go { background:var(--accent); color:#fff; border-color:var(--accent); }
+  form { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; } form input[name=text], textarea { flex:1; width:100%; }
+  details { border-bottom:1px solid var(--line); padding:8px 0; } summary { cursor:pointer; }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 14px; margin:8px 0 0; font-size:13px; } dt { color:var(--muted); } dd { margin:0; }
+  .note { white-space:pre-wrap; color:var(--muted); font-size:13px; } .error { color:var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Receipts</h1><span class="tag">Sample data</span><span class="tag">Sandbox channel</span>
+  <div class="stat"><b id="sent">0</b><span>messages committed</span></div>
+  <div class="stat"><b id="blocked">0</b><span>duplicate attempts blocked</span></div>
+  <div class="stat"><b id="kills">0</b><span>kills</span></div>
+  <span class="note" id="pid"></span>
+  <button id="kill" type="button">KILL the worker</button>
+</header>
+<main>
+  <section>
+    <h2>Tell the agent what to do</h2>
+    <form data-post="/instruct"><input name="text" required placeholder="Chase overdue invoices above ₹50,000. Leave Sharma until Monday."><button class="go">Run</button></form>
+    <p class="error" id="error"></p>
+    <div class="note" id="job"></div>
+  </section>
+  <section><h2>Needs the owner</h2><div id="queue"></div></section>
+  <section><h2>Invoices</h2><table><thead><tr><th>Invoice</th><th>Client</th><th>Outstanding</th><th>Due</th><th>Status</th></tr></thead><tbody id="invoices"></tbody></table></section>
+  <section><h2>Messages sent, with the evidence for each</h2><div id="messages"></div></section>
+  <section>
+    <h2>Reply as the client</h2>
+    <form data-post="/reply"><select name="invoiceId" class="pick"></select><input name="text" required placeholder="Already paid, mark it closed."><button class="go">Send reply</button></form>
+    <h2>Record a payment</h2>
+    <form data-post="/payment"><select name="invoiceId" class="pick"></select><input name="paymentId" required placeholder="Transaction ID"><input name="rupees" required placeholder="Rupees" size="8"><input name="paidOn" type="date" required><button>Record</button></form>
+    <h2>Import your own invoices</h2>
+    <form data-post="/import"><textarea name="csv" rows="4">invoice_id,client,amount,due_date
+</textarea><button>Import CSV</button></form>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+// All text goes in through textContent, so client names and replies can never become markup.
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const rupees = (p) => "₹" + (p / 100).toLocaleString("en-IN");
+const open = new Set();
+let last = "";
+
+async function call(path, data) {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+  const out = await res.json();
+  $("error").textContent = out.error || out.note || (out.rejected?.map((r) => `line ${r.line}: ${r.reason}`).join("; ") ?? "");
+  refresh();
+  return !out.error;
+}
+
+for (const form of document.querySelectorAll("form")) form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (await call(form.dataset.post, Object.fromEntries(new FormData(form)))) form.querySelector("input[name=text], input[name=paymentId]")?.form.reset();
+});
+$("kill").addEventListener("click", () => call("/kill", {}));
+
+function evidence(m, s) {
+  const inv = s.invoices.find((i) => i.id === m.invoiceId);
+  const r = m.receipt;
+  const item = s.items.find((i) => i.jobId === r.jobId && i.seq === r.item);
+  const rows = [
+    ["Invoice total", rupees(inv.amountPaise)],
+    ["Payments", inv.payments.map((p) => `${p.paymentId}: ${rupees(p.paise)} on ${p.paidOn}`).join(", ") || "none"],
+    ["Outstanding when written", rupees(r.amountPaise)],
+    ["Due date", r.dueDate],
+    ["Template", r.template],
+    ["Outbox key", m.key],
+    ["Journal step", r.jobId ? `job ${r.jobId.slice(0, 8)}, item ${r.item}: ${item?.status}` : "reply or owner approval"],
+    ["Blocked retries", String(m.blockedRetries)],
+    ["Sent", new Date(m.sentAt).toLocaleString()],
+  ];
+  const d = el("details", { open: open.has(m.key) }, el("summary", {}, m.body), el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  d.addEventListener("toggle", () => (d.open ? open.add(m.key) : open.delete(m.key)));
+  return d;
+}
+
+function render(s) {
+  $("sent").textContent = s.committedMessages;
+  $("blocked").textContent = s.duplicateAttemptsBlocked;
+  $("kills").textContent = s.kills;
+  $("pid").textContent = `worker ${s.workerPid}` + (s.lockPid !== s.workerPid ? " (waiting for the lock)" : "");
+  const job = s.jobs.at(-1);
+  $("job").textContent = job ? `"${job.instruction}": ${job.status}\n` + s.items.filter((i) => i.jobId === job.id).map((i) => `${i.invoiceId} ${i.action}: ${i.status} ${i.note}`).join("\n") + (job.note ? `\n\nLeft out or refused:\n${job.note}` : "") : "";
+  $("invoices").replaceChildren(...s.invoices.map((i) => el("tr", {}, ...[i.id, i.client, rupees(i.outstandingPaise), i.dueDate, i.pausedUntil ? `${i.status}, paused to ${i.pausedUntil}` : i.status].map((v) => el("td", {}, v)))));
+  $("queue").replaceChildren(...s.queue.filter((q) => q.state === "pending" || q.state === "approved").map((q) => {
+    const act = (label, approved) => el("button", { type: "button", onclick: () => call("/approve", { id: q.id, approved }) }, label);
+    const buttons = [];
+    if (q.kind === "final_notice") buttons.push(act("Send final notice", true));
+    if (q.kind === "dispute") buttons.push(act("Resolve dispute", true));
+    buttons.push(act("Dismiss", false));
+    return el("p", {}, `${q.invoiceId} · ${q.kind.replace("_", " ")}: ${q.reason} `, ...buttons);
+  }));
+  $("messages").replaceChildren(...s.messages.slice().reverse().map((m) => evidence(m, s)));
+  for (const pick of document.querySelectorAll(".pick")) {
+    const value = pick.value;
+    pick.replaceChildren(...s.invoices.map((i) => el("option", { value: i.id }, `${i.id} ${i.client}`)));
+    if (value) pick.value = value;
+  }
+}
+
+async function refresh() {
+  try {
+    const text = await (await fetch("/state")).text();
+    if (text !== last) { last = text; render(JSON.parse(text)); }
+  } catch { $("error").textContent = "Server not reachable."; last = ""; }
+}
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS queue (id INTEGER PRIMARY KEY, sourceId TEXT UNIQUE N
 export function openDb(path: string): Db {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
   db.exec(SCHEMA);
   return db;
 }
