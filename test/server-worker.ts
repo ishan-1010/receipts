@@ -2,7 +2,7 @@
 import { runWorker } from "../src/worker.ts";
 import { toolModel } from "./fake.ts";
 
-await runWorker(process.env.RECEIPTS_DB!, {
+await runWorker(process.env.RECEIPTS_DATA!, {
   today: "2026-12-30",
   providerFromModel: () => toolModel((input) => {
     if (input.includes("earlierMessages")) return [{ name: "choose_template", arguments: { template: "friendly_reminder" } }];

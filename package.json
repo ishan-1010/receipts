@@ -9,7 +9,7 @@
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts",
     "start": "node --import tsx src/server.ts",
-    "seed": "node --import tsx src/seed.ts"
+    "backup": "node --import tsx src/backup.ts"
   },
   "keywords": [],
   "author": "",

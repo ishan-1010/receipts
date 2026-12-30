@@ -1,4 +1,4 @@
-import { addInvoice, addPayment, markDisputed, openDb, type Db } from "./db.ts";
+import { addInvoice, addPayment, markDisputed, type Db } from "./db.ts";
 
 /** Invented sample data. No real people or businesses. */
 export function seed(db: Db): void {
@@ -16,5 +16,3 @@ export function seed(db: Db): void {
   addPayment(db, { paymentId: "SEED-2", invoiceId: "INV-106", paise: 1800000, paidOn: "2026-12-03" });
   markDisputed(db, "INV-107");
 }
-
-if (import.meta.main) seed(openDb(process.env.RECEIPTS_DB ?? "data/receipts.db"));

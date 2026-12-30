@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 export type Db = DatabaseSync;
 export type Invoice = {
   id: string; client: string; amountPaise: number; dueDate: string;
-  status: "open" | "paid" | "disputed"; pausedUntil: string | null;
+  status: "open" | "paid" | "disputed"; pausedUntil: string | null; email: string; phone: string;
 };
 export type Overdue = Invoice & { outstandingPaise: number; daysOverdue: number; remindersSent: number };
 export type Reply = { id: string; invoiceId: string; text: string };
@@ -31,6 +31,11 @@ export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
   db.exec(SCHEMA);
+  // Columns added after the first release, so older ledgers keep working.
+  const have = new Set(db.prepare("PRAGMA table_info(invoices)").all().map((c) => c.name));
+  for (const column of ["email", "phone"]) {
+    if (!have.has(column)) db.exec(`ALTER TABLE invoices ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+  }
   return db;
 }
 
@@ -43,11 +48,30 @@ export function isDate(s: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(t) && new Date(t).toISOString().startsWith(s);
 }
 
-export function addInvoice(db: Db, i: { id: string; client: string; amountPaise: number; dueDate: string }): void {
+export type Contact = { email?: string; phone?: string };
+function cleanContact(c: Contact): { email: string; phone: string } {
+  const email = (c.email ?? "").trim().toLowerCase();
+  if (email && !(/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/.test(email) && email.length <= 254)) throw new Error("that email address does not look right");
+  let phone = (c.phone ?? "").replace(/[\s()-]/g, "");
+  if (phone && !/^\+?\d{8,15}$/.test(phone)) throw new Error("phone must be 8 to 15 digits");
+  if (/^\d{10}$/.test(phone)) phone = `91${phone}`; // an Indian number written without its country code
+  return { email, phone: phone.replace("+", "") };
+}
+
+export function addInvoice(db: Db, i: { id: string; client: string; amountPaise: number; dueDate: string } & Contact): void {
   if (!i.id || !i.client) throw new Error("invoice id and client are required");
+  if (i.id.length > 40 || i.client.length > 120 || /[:<>\r\n]/.test(i.id)) throw new Error("invoice id or client name is too long or has characters that are not allowed");
   if (!Number.isSafeInteger(i.amountPaise) || i.amountPaise <= 0) throw new Error("amount must be positive whole paise");
   if (!isDate(i.dueDate)) throw new Error("due date must be YYYY-MM-DD");
-  db.prepare("INSERT INTO invoices (id, client, amountPaise, dueDate) VALUES (?, ?, ?, ?)").run(i.id, i.client, i.amountPaise, i.dueDate);
+  const { email, phone } = cleanContact(i);
+  if (getInvoice(db, i.id)) throw new Error(`invoice ${i.id} already exists`);
+  db.prepare("INSERT INTO invoices (id, client, amountPaise, dueDate, email, phone) VALUES (?, ?, ?, ?, ?, ?)").run(i.id, i.client, i.amountPaise, i.dueDate, email, phone);
+}
+
+export function setContact(db: Db, id: string, c: Contact): void {
+  if (!getInvoice(db, id)) throw new Error("unknown invoice");
+  const { email, phone } = cleanContact(c);
+  db.prepare("UPDATE invoices SET email = ?, phone = ? WHERE id = ?").run(email, phone, id);
 }
 
 export const getInvoice = (db: Db, id: string): Invoice | undefined => rows<Invoice>(db, "SELECT * FROM invoices WHERE id = ?", id)[0];

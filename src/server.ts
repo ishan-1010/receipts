@@ -1,13 +1,17 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { createServer, type IncomingMessage } from "node:http";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { today } from "./agents.ts";
-import { importCsv } from "./csv.ts";
+import * as auth from "./auth.ts";
+import { importCsv, toPaise } from "./csv.ts";
 import * as d from "./db.ts";
 import { blockedReason, createJob, facts, initJobs, listItems, listJobs } from "./jobs.ts";
+import * as mail from "./mail.ts";
 import { render } from "./render.ts";
+import { seed } from "./seed.ts";
 
 // The only files served. Anything else is not found.
 const FILES: Record<string, [string, string]> = {
@@ -15,17 +19,49 @@ const FILES: Record<string, [string, string]> = {
   "/app.css": ["public/app.css", "text/css"],
   "/app.js": ["public/app.js", "text/javascript"],
 };
+const SECURITY = {
+  "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "cache-control": "no-store",
+};
+const COOKIE = "receipts_session";
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 
 const all = (db: d.Db, sql: string) => db.prepare(sql).all().map((r) => ({ ...r }) as any);
 
 async function body(req: IncomingMessage): Promise<any> {
-  let text = "";
+  const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of req) {
-    text += chunk;
-    if (text.length > 1_000_000) throw new Error("request too large");
+    size += chunk.length;
+    if (size > 1_000_000) throw new Error("request too large");
+    chunks.push(chunk);
   }
-  return JSON.parse(text || "{}");
+  return JSON.parse(Buffer.concat(chunks).toString() || "{}");
 }
+
+/** At most `max` calls per key in any hour. Protects the model bill from a runaway client. */
+function limiter(max: number) {
+  const seen = new Map<string, number[]>();
+  return (key: string) => {
+    const recent = (seen.get(key) ?? []).filter((t) => t > Date.now() - 3_600_000);
+    if (recent.length >= max) throw new Error("hourly limit reached; try again later");
+    seen.set(key, [...recent, Date.now()]);
+  };
+}
+
+const text = (value: unknown, what: string, max: number) => {
+  const s = String(value ?? "").trim();
+  if (!s) throw new Error(`${what} is empty`);
+  if (s.length > max) throw new Error(`${what} is longer than ${max} characters`);
+  return s;
+};
+const invoiceId = (db: d.Db, value: unknown) => {
+  if (!d.getInvoice(db, String(value))) throw new Error("unknown invoice");
+  return String(value);
+};
 
 function approve(db: d.Db, id: number, approved: boolean) {
   const item = d.listQueue(db).find((q) => q.id === id);
@@ -51,85 +87,168 @@ function approve(db: d.Db, id: number, approved: boolean) {
   return { state: "fulfilled" };
 }
 
-const post: Record<string, (db: d.Db, b: any) => object> = {
-  "/instruct": (db, b) => {
-    if (!String(b.text ?? "").trim()) throw new Error("instruction is empty");
-    return { jobId: createJob(db, String(b.text)) };
-  },
-  // Stored before we answer, so an accepted reply cannot be lost.
-  "/reply": (db, b) => {
-    if (!d.getInvoice(db, String(b.invoiceId))) throw new Error("unknown invoice");
-    return { state: d.receiveReply(db, { id: String(b.id || randomUUID()), invoiceId: String(b.invoiceId), text: String(b.text ?? "") }) };
-  },
-  "/approve": (db, b) => approve(db, Number(b.id), b.approved === true),
-  "/resolve": (db, b) => {
-    if (!d.getInvoice(db, String(b.invoiceId))) throw new Error("unknown invoice");
-    d.resolveDispute(db, String(b.invoiceId));
-    return { state: "resolved" };
-  },
-  "/payment": (db, b) => {
-    if (!/^\d+(\.\d{1,2})?$/.test(String(b.rupees))) throw new Error("rupees must be a positive number");
-    return { state: d.addPayment(db, { paymentId: String(b.paymentId), invoiceId: String(b.invoiceId), paise: Math.round(Number(b.rupees) * 100), paidOn: String(b.paidOn) }) };
-  },
-  "/import": (db, b) => importCsv(db, String(b.csv ?? "")),
-};
+export type Options = { dataDir?: string; workerScript?: string; host?: string; demo?: boolean };
 
-export async function startServer(port: number, opts: { dbPath?: string; workerScript?: string } = {}) {
-  const dbPath = opts.dbPath ?? (process.env.RECEIPTS_DB || "data/receipts.db");
-  const db = d.openDb(dbPath);
-  initJobs(db);
-  db.exec("CREATE TABLE IF NOT EXISTS holder (one INTEGER PRIMARY KEY, pid INTEGER NOT NULL)");
+export async function startServer(port: number, opts: Options = {}) {
+  const dataDir = opts.dataDir ?? (process.env.RECEIPTS_DATA || "data");
+  const host = opts.host ?? (process.env.HOST || "127.0.0.1");
+  const publicUrl = process.env.PUBLIC_URL ?? "";
+  const signupCode = process.env.SIGNUP_CODE ?? "";
+  const secure = publicUrl.startsWith("https://");
+  // Reachable by others means strangers could claim the first account, and cookies could travel unencrypted.
+  const exposed = !LOOPBACK.includes(host) || !!publicUrl;
+  if (exposed && (!signupCode || !secure))
+    throw new Error("to listen beyond this machine, set SIGNUP_CODE and an https PUBLIC_URL");
+  const demo = opts.demo ?? (!exposed && process.env.ALLOW_DEMO !== "0");
+  const headers = { ...SECURITY, ...(secure && { "strict-transport-security": "max-age=31536000" }) };
+
+  const accounts = auth.openAccounts(dataDir);
+  const ledgers = new Map<string, d.Db>();
+  const ledger = (businessId: string) => {
+    let db = ledgers.get(businessId);
+    if (!db) {
+      db = d.openDb(auth.businessDb(dataDir, businessId));
+      initJobs(db);
+      db.exec("CREATE TABLE IF NOT EXISTS holder (one INTEGER PRIMARY KEY, pid INTEGER NOT NULL)");
+      ledgers.set(businessId, db);
+    }
+    return db;
+  };
+  // Give every existing business its file, so the worker picks it up after a restart.
+  for (const file of readdirSync(join(dataDir, "businesses"))) if (/^[0-9a-f-]{36}\.db$/.test(file)) ledger(file.slice(0, -3));
 
   let worker: ChildProcess;
   let closing = false;
-  const killLog: { jobId: string | null; done: number }[] = [];
+  const killLog: { businessId: string; jobId: string | null; done: number }[] = [];
   const startWorker = () => {
     worker = spawn(process.execPath, ["--import", "tsx", opts.workerScript ?? "src/worker.ts"],
-      { env: { ...process.env, RECEIPTS_DB: dbPath }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      { env: { ...process.env, RECEIPTS_DATA: dataDir }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
     worker.on("exit", () => { if (!closing) setTimeout(startWorker, 1000); });
   };
 
-  const state = () => {
+  const state = (db: d.Db, user: auth.User) => {
     const blocked = new Map(all(db, "SELECT key, COUNT(*) AS n FROM blocked GROUP BY key").map((r) => [r.key, r.n]));
+    const delivery = new Map(mail.deliveries(db).map((r) => [r.key, { channel: r.channel, status: r.status, detail: r.detail }]));
     const messages = all(db, "SELECT * FROM outbox ORDER BY sentAt, key")
-      .map((m) => ({ ...m, receipt: JSON.parse(m.receipt), blockedRetries: blocked.get(m.key) ?? 0 }));
+      .map((m) => ({ ...m, receipt: JSON.parse(m.receipt), blockedRetries: blocked.get(m.key) ?? 0, delivery: delivery.get(m.key) ?? null }));
     const payments = all(db, "SELECT * FROM payments");
+    const kills = killLog.filter((k) => k.businessId === user.businessId);
     return {
+      business: { name: user.businessName, email: user.email }, emailOn: !!mail.mailConfig(), demoAllowed: demo,
       invoices: d.listInvoices(db).map((i) => ({ ...i, outstandingPaise: d.outstandingPaise(db, i.id), payments: payments.filter((p) => p.invoiceId === i.id) })),
       messages, queue: d.listQueue(db), items: listItems(db), jobs: listJobs(db),
       replies: all(db, "SELECT * FROM replies ORDER BY receivedAt"),
-      workerPid: worker.pid, lockPid: all(db, "SELECT pid FROM holder")[0]?.pid ?? null, kills: killLog.length, killLog,
+      workerPid: worker.pid, lockPid: all(db, "SELECT pid FROM holder")[0]?.pid ?? null, kills: kills.length, killLog: kills,
       today: today(),
       committedMessages: messages.length,
       duplicateAttemptsBlocked: d.blockedAttempts(db),
     };
   };
 
-  const server = createServer(async (req, res) => {
-    const reply = (code: number, data: object) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(data));
-    try {
-      const path = req.url!.split("?")[0]!;
-      const file = req.method === "GET" && Object.hasOwn(FILES, path) ? FILES[path] : undefined;
-      if (file) return void res.writeHead(200, { "content-type": `${file[1]}; charset=utf-8` }).end(readFileSync(file[0]));
-      if (req.method === "GET" && req.url === "/state") return void reply(200, state());
-      if (req.method !== "POST") return void reply(404, { error: "not found" });
-      // A browser cannot send this content type to another site without permission, which blocks cross-site posts.
-      if (!req.headers["content-type"]?.startsWith("application/json")) return void reply(415, { error: "send JSON" });
-      if (req.url === "/kill") {
-        // Remember how far the latest job had got, so the screen can show where the kill landed.
-        const jobId = listJobs(db).at(-1)?.id ?? null;
-        killLog.push({ jobId, done: listItems(db).filter((i) => i.jobId === jobId && i.status !== "todo").length });
-        worker.kill("SIGKILL");
-        return void reply(200, { kills: killLog.length });
-      }
-      const handler = Object.hasOwn(post, req.url!) ? post[req.url!] : undefined;
-      if (!handler) return void reply(404, { error: "not found" });
-      reply(200, handler(db, await body(req)));
-    } catch (e) {
-      reply(400, { error: (e as Error).message });
+  const modelCalls = limiter(Number(process.env.MODEL_CALLS_PER_HOUR || 60));
+  const signups = limiter(10);
+
+  type Handler = (db: d.Db, b: any, user: auth.User) => object;
+  const post: Record<string, Handler> = {
+    "/instruct": (db, b, user) => {
+      const instruction = text(b.text, "instruction", 1000);
+      modelCalls(user.businessId);
+      return { jobId: createJob(db, instruction) };
+    },
+    // Stored before we answer, so an accepted reply cannot be lost.
+    "/reply": (db, b, user) => {
+      const id = invoiceId(db, b.invoiceId), reply = text(b.text, "reply", 2000);
+      modelCalls(user.businessId);
+      return { state: d.receiveReply(db, { id: String(b.id || randomUUID()), invoiceId: id, text: reply }) };
+    },
+    "/approve": (db, b) => approve(db, Number(b.id), b.approved === true),
+    "/resolve": (db, b) => {
+      d.resolveDispute(db, invoiceId(db, b.invoiceId));
+      return { state: "resolved" };
+    },
+    "/payment": (db, b) => ({
+      state: d.addPayment(db, { paymentId: text(b.paymentId, "transaction id", 100), invoiceId: invoiceId(db, b.invoiceId), paise: toPaise(String(b.rupees)), paidOn: String(b.paidOn) }),
+    }),
+    "/invoice": (db, b) => {
+      d.addInvoice(db, { id: text(b.id, "invoice number", 40), client: text(b.client, "client name", 120), amountPaise: toPaise(String(b.rupees)), dueDate: String(b.dueDate), email: String(b.email ?? ""), phone: String(b.phone ?? "") });
+      return { state: "added" };
+    },
+    "/contact": (db, b) => {
+      d.setContact(db, String(b.invoiceId), { email: String(b.email ?? ""), phone: String(b.phone ?? "") });
+      return { state: "saved" };
+    },
+    "/import": (db, b) => importCsv(db, String(b.csv ?? "")),
+    "/sample": (db) => {
+      if (d.listInvoices(db).length) throw new Error("sample data can only be added to an empty ledger");
+      seed(db);
+      return { state: "added" };
+    },
+    "/handoff": (db, b) => (mail.handoff(db, String(b.key), String(b.channel)), { state: "noted" }),
+    "/email": (db, b) => {
+      if (!mail.mailConfig()) throw new Error("email is not connected");
+      mail.retry(db, String(b.key));
+      return { state: "queued" };
+    },
+  };
+
+  const cookie = (value: string, maxAge: number) =>
+    `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  const tokenOf = (req: IncomingMessage) => new RegExp(`(?:^|; )${COOKIE}=([\\w-]+)`).exec(req.headers.cookie ?? "")?.[1] ?? "";
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const reply = (code: number, data: object, headers: Record<string, string> = {}) =>
+      res.writeHead(code, { ...headers, "content-type": "application/json", ...headers }).end(JSON.stringify(data));
+    const path = req.url!.split("?")[0]!;
+    if (req.method === "GET") {
+      const file = Object.hasOwn(FILES, path) ? FILES[path] : undefined;
+      if (file) return void res.writeHead(200, { ...headers, "content-type": `${file[1]}; charset=utf-8` }).end(readFileSync(file[0]));
+      if (path === "/healthz") return void reply(200, { ok: true, worker: worker.exitCode === null });
+      if (path === "/session") return void reply(200, { needsCode: !!signupCode || !!accounts.prepare("SELECT 1 FROM users LIMIT 1").get() });
     }
+    const token = tokenOf(req);
+    const user = token ? auth.userFor(accounts, token) : undefined;
+    if (req.method === "GET" && path === "/state") return void (user ? reply(200, state(ledger(user.businessId), user)) : reply(401, { error: "sign in first" }));
+    if (req.method !== "POST") return void reply(404, { error: "not found" });
+    // A browser cannot send this content type to another site without permission, which blocks cross-site posts.
+    if (!req.headers["content-type"]?.startsWith("application/json")) return void reply(415, { error: "send JSON" });
+    if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return void reply(403, { error: "request came from another site" });
+
+    if (path === "/login" || path === "/signup") {
+      const b = await body(req);
+      if (path === "/signup") signups("all");
+      const session = path === "/login" ? await auth.login(accounts, b.email, b.password) : await auth.signup(accounts, b, signupCode);
+      ledger(auth.userFor(accounts, session.token)!.businessId);
+      return void reply(200, { ok: true }, { "set-cookie": cookie(session.token, auth.SESSION_DAYS * 86_400) });
+    }
+    if (!user) return void reply(401, { error: "sign in first" });
+    if (path === "/logout") {
+      auth.logout(accounts, token);
+      return void reply(200, { ok: true }, { "set-cookie": cookie("", 0) });
+    }
+    const db = ledger(user.businessId);
+    if (path === "/kill") {
+      if (!demo) return void reply(404, { error: "not found" });
+      // Remember how far the latest job had got, so the screen can show where the kill landed.
+      const jobId = listJobs(db).at(-1)?.id ?? null;
+      killLog.push({ businessId: user.businessId, jobId, done: listItems(db).filter((i) => i.jobId === jobId && i.status !== "todo").length });
+      worker.kill("SIGKILL");
+      return void reply(200, { kills: killLog.length });
+    }
+    const handler = Object.hasOwn(post, path) ? post[path] : undefined;
+    if (!handler) return void reply(404, { error: "not found" });
+    reply(200, handler(db, await body(req), user));
+  }
+
+  const server = createServer((req, res) => {
+    handle(req, res).catch((e: Error & { code?: string }) => {
+      // Database and system errors are logged, not shown; our own messages are written for the user.
+      const internal = !!e.code || e instanceof TypeError;
+      if (internal) console.error(e);
+      if (!res.headersSent) res.writeHead(internal ? 500 : 400, { ...headers, "content-type": "application/json" });
+      res.end(JSON.stringify({ error: internal ? "something went wrong on our side" : e.message }));
+    });
   });
-  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  await new Promise<void>((done) => server.listen(port, host, done));
   startWorker();
   return {
     port: (server.address() as AddressInfo).port,
@@ -139,7 +258,9 @@ export async function startServer(port: number, opts: { dbPath?: string; workerS
 
 if (import.meta.main) {
   if (existsSync(".env")) process.loadEnvFile(".env");
-  process.env.ITEM_DELAY_MS ??= "1500";
+  // A short pause between messages keeps a recovery demonstration visible on a local run.
+  if (!process.env.HOST && !process.env.PUBLIC_URL) process.env.ITEM_DELAY_MS ??= "1500";
   const s = await startServer(Number(process.env.PORT || 4321));
-  console.log(`Receipts on http://127.0.0.1:${s.port}`);
+  console.log(`Receipts on ${process.env.PUBLIC_URL || `http://127.0.0.1:${s.port}`}`);
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { void s.close().then(() => process.exit(0)); });
 }

@@ -11,20 +11,37 @@ Needs Node 24 and a Gemini or OpenAI key.
 ```bash
 npm ci
 cp .env.example .env    # add GEMINI_API_KEY, or OPENAI_API_KEY and OMEGA_MODEL=openai:gpt-4o-mini
-npm run seed
 npm start               # http://127.0.0.1:4321
 ```
 
-To demonstrate recovery, open `http://127.0.0.1:4321/?demo`. It adds a **Simulate a crash** button, sample instructions and sample client replies. Run `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.`, crash it while it sends, then open an invoice and save the reply `Already paid, mark it closed.`
+Create your account (the first one needs no invite code), then add invoices or load the sample data.
 
 | Screen | What it is for |
 |---|---|
 | Home | Give an instruction, watch it run, see what needs you |
-| Invoices | Search and filter; open one to see its history, record a payment or receive a reply |
+| Invoices | Add or import, search, open one for its contact, history, payments and replies |
 | Needs you | Disputes, payment claims, discounts and final notices waiting for your decision |
-| Messages | Every message sent, each with a receipt of the records behind it |
+| Messages | Every message, what happened to it, and a receipt of the records behind it |
+
+To demonstrate recovery, open `http://127.0.0.1:4321/?demo` on a local run. It adds **Simulate a crash**, sample instructions and sample client replies.
 
 `npm test` needs no key.
+
+## Sending messages
+
+- **Email** goes through [Resend](https://resend.com) once `RESEND_API_KEY` and `EMAIL_FROM` are set. Each send carries an idempotency key, temporary failures are retried, and a message is not sent if the invoice changed since it was written. Client replies arrive in the owner's own inbox; log them on the invoice.
+- **WhatsApp or your email app:** every unsent message has a button that opens it ready to send. You press send.
+
+## Put it on a server
+
+The server listens only on your machine unless told otherwise, and refuses to be exposed without `SIGNUP_CODE` and an `https` `PUBLIC_URL`. Run it behind a proxy that provides HTTPS.
+
+```bash
+docker build -t receipts .
+docker run -p 4321:4321 -v receipts-data:/data --env-file .env receipts
+```
+
+`npm run backup` writes a consistent copy of every database to `data/backups/`. Copy it somewhere else.
 
 ## How it stays safe
 
@@ -35,7 +52,9 @@ To demonstrate recovery, open `http://127.0.0.1:4321/?demo`. It adds a **Simulat
 | Only the owner marks a dispute or releases a final notice | `src/server.ts` |
 | Nothing is chased while a reply waits for the owner | `src/jobs.ts` |
 | Every send has a key; a repeat is blocked and counted | `src/db.ts` |
-| One worker at a time, even after the server is killed | `src/lock.ts` |
+| One worker at a time per business, even after the server is killed | `src/lock.ts` |
+| Each business has its own database file | `src/auth.ts` |
+| Passwords are hashed with scrypt; sessions are random, stored hashed, HttpOnly | `src/auth.ts` |
 
 ## Surviving a kill
 
@@ -73,7 +92,8 @@ With `FI_API_KEY` and `FI_SECRET_KEY` set, agent runs, reply decisions and outbo
 
 ## Limits
 
+- Real email delivery is tested against a stand-in provider only, not yet with a real Resend account. The Dockerfile has not been built yet.
+- No password reset, no second user per business, no incoming email reading.
+- One server and local SQLite files: suited to a small number of businesses.
 - A free model tier rate-limits quickly; the app waits and retries, which is visible.
-- Not ready for real customers: there is no login or separate accounts, so the server listens on 127.0.0.1 only.
-- No real email or WhatsApp channel yet; messages stay in the sandbox outbox.
-- Instructions and replies go to the model provider you configure.
+- Instructions and replies go to the model provider you configure; client addresses and message text go to the email provider.

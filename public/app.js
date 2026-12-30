@@ -10,6 +10,7 @@ const pill = (text, colour) => el("span", { className: `pill ${colour}` }, text)
 const empty = (text) => el("p", { className: "empty" }, text);
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
+const CHANNEL = { whatsapp: "WhatsApp", mailto: "your email app" };
 const TEMPLATE = { friendly_reminder: "Friendly reminder", firm_reminder: "Firm reminder", final_notice: "Final notice", reference_request: "Payment reference asked", promise_ack: "Promise noted", passed_to_owner: "Handed to you" };
 const KIND = { mark_paid: "says they have paid", dispute: "disputes this bill", discount: "asks for a discount", unclear: "sent a reply you should read", final_notice: "is ready for a final notice" };
 const HELP = {
@@ -24,6 +25,7 @@ const FILTERS = { all: "All", overdue: "Overdue", paused: "Paused", disputed: "D
 
 let state = null, last = "", filter = "all", current = "", seenToast;
 const open = new Set();
+let signingUp = false;
 
 const client = (id) => state.invoices.find((i) => i.id === id)?.client ?? id;
 const statusOf = (i) => {
@@ -45,13 +47,36 @@ function toast(text, bad = false) {
   seenToast = setTimeout(() => (box.hidden = true), bad ? 6000 : 3000);
 }
 
+function signedOut() {
+  if (document.body.className === "signed-out") return;
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  document.body.className = "signed-out";
+  $("auth").hidden = false;
+  state = null;
+  last = "";
+}
+
+async function authMode(create) {
+  signingUp = create;
+  const { needsCode } = await (await fetch("/session")).json();
+  $("authTitle").textContent = create ? "Create your account" : "Sign in";
+  $("authSubmit").textContent = create ? "Create account" : "Sign in";
+  $("authSwitch").textContent = create ? "I already have an account" : "Create an account";
+  $("authForm").password.autocomplete = create ? "new-password" : "current-password";
+  for (const node of document.querySelectorAll("[data-signup]")) node.hidden = !create;
+  $("codeField").hidden = !create || !needsCode;
+  $("authForm").business.required = create;
+  $("authError").textContent = "";
+}
+
 async function call(path, data, done) {
   let out;
   try {
     const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
     out = await res.json();
   } catch { out = { error: "Receipts is not reachable. Start the server and try again." }; }
-  if (out.error) toast(out.error, true);
+  if (out.error === "sign in first") signedOut();
+  else if (out.error) toast(out.error, true);
   else if (out.note) toast(out.note, true);
   else if (out.state === "duplicate") toast("Already recorded. Nothing changed.");
   else if (out.rejected?.length) toast(`Imported ${out.added}. ${out.rejected.map((r) => `Line ${r.line}: ${r.reason}`).join("; ")}`, true);
@@ -85,6 +110,28 @@ function decision(q, inDrawer = false) {
     q.kind === "final_notice" ? "" : el("blockquote", {}, q.reason), el("p", { className: "hint" }, HELP[q.kind] ?? ""), buttons);
 }
 
+// What happened to a message, and how the owner can send it themselves.
+function delivery(m, inv) {
+  const d = m.delivery;
+  let note = "Not delivered yet";
+  if (d?.status === "sent") note = `Emailed to ${d.detail}`;
+  else if (d?.status === "manual") note = `Opened in ${CHANNEL[d.channel] ?? d.channel}`;
+  else if (d?.status === "retry") note = "Email is delayed. Trying again shortly.";
+  else if (d?.status === "failed") note = `Email failed: ${d.detail}`;
+  else if (d?.status === "skipped") note = `Not emailed: ${d.detail}`;
+  else if (state.emailOn) note = "Emailing";
+  const hands = el("span", { className: "hands" });
+  if (d?.status !== "sent") {
+    const open = (label, channel, href) => el("a", { href, target: "_blank", rel: "noopener", onclick: () => call("/handoff", { key: m.key, channel }) }, label);
+    const body = `${m.body}\n\n${state.business.name}`;
+    hands.append(open("Send on WhatsApp", "whatsapp", `https://wa.me/${inv.phone}?text=${encodeURIComponent(body)}`));
+    hands.append(open("Open in email app", "mailto", `mailto:${encodeURIComponent(inv.email).replace("%40", "@")}?subject=${encodeURIComponent(`${state.business.name}: invoice ${inv.id}`)}&body=${encodeURIComponent(body)}`));
+    if (state.emailOn && inv.email && d && d.status !== "retry")
+      hands.append(el("button", { type: "button", onclick: () => call("/email", { key: m.key }, "Emailing") }, "Email it"));
+  }
+  return el("div", { className: "delivery" }, el("span", { className: "hint" }, note), hands);
+}
+
 function receipt(m) {
   const inv = state.invoices.find((i) => i.id === m.invoiceId);
   const r = m.receipt;
@@ -102,7 +149,7 @@ function receipt(m) {
   proof.addEventListener("toggle", () => (proof.open ? open.add(m.key) : open.delete(m.key)));
   return el("article", { className: "card receipt" },
     el("div", { className: "line" }, el("strong", {}, `${inv.client}, ${inv.id}`), el("span", { className: "hint" }, `${TEMPLATE[r.template] ?? r.template}, ${clock(m.sentAt)}`)),
-    el("p", {}, m.body), proof);
+    el("p", {}, m.body), delivery(m, inv), proof);
 }
 
 function renderRun(down) {
@@ -113,20 +160,21 @@ function renderRun(down) {
   const done = items.filter((i) => i.status !== "todo").length;
   const crashes = state.killLog.filter((k) => k.jobId === job.id);
   const sent = items.filter((i) => i.note === "sent").length;
+  const verb = state.emailOn ? "sent" : "written";
   let title;
   if (down && job.status !== "done") title = "Interrupted. Resuming where it stopped.";
   else if (job.status === "planning") title = "Reading your ledger and planning";
   else if (job.status === "failed") title = job.note.startsWith("planning failed") ? "Planning did not finish, so nothing was sent. Try again." : `Not done: ${job.note}`;
-  else if (job.status === "ready") title = `Sending follow-ups, ${done} of ${items.length}`;
+  else if (job.status === "ready") title = `Writing follow-ups, ${done} of ${items.length}`;
   else if (!items.length) title = "No invoice matched, so nothing was sent";
-  else title = `Done. ${plural(sent, "follow-up")} sent${items.length > sent ? `, ${items.length - sent} held for you or skipped` : ""}.`;
+  else title = `Done. ${plural(sent, "follow-up")} ${verb}${items.length > sent ? `, ${items.length - sent} held for you or skipped` : ""}.`;
   if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
   $("runTitle").textContent = title;
   $("runSub").textContent = `“${job.instruction}”` + (job.status !== "failed" && job.note ? ` Left out: ${job.note.split("\n").join("; ")}` : "");
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
   const rows = items.map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
-    const label = i.note === "sent" ? "Sent" : i.status === "todo" ? (i === next ? "Sending" : "Queued") : i.note;
+    const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : "Queued") : i.note;
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
     return el("li", { className: kind }, el("span", { className: "mark" }), el("span", {}, `${inv.client}, ${inv.id}`),
       el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: "hint" }, label));
@@ -175,6 +223,9 @@ function renderDrawer() {
 
 function show(invoiceId) {
   current = invoiceId;
+  const inv = state.invoices.find((i) => i.id === invoiceId);
+  $("contactForm").email.value = inv.email;
+  $("contactForm").phone.value = inv.phone;
   for (const input of document.querySelectorAll(".current")) input.value = invoiceId;
   renderDrawer();
   if (!$("drawer").open) $("drawer").showModal();
@@ -201,6 +252,12 @@ function render() {
   $("badge").textContent = queue.length;
   $("badge").hidden = !queue.length;
   renderRun(down);
+  $("businessName").textContent = state.business.name;
+  $("emailOff").hidden = state.emailOn;
+  $("compose").textContent = state.emailOn ? "Send follow-ups" : "Write follow-ups";
+  $("welcome").hidden = state.invoices.length > 0;
+  document.querySelector(".composer").hidden = !state.invoices.length;
+  for (const node of document.querySelectorAll("[data-demo]")) node.hidden = !(demo && state.demoAllowed);
 
   const nothing = "Nothing needs you right now.";
   $("homeQueue").replaceChildren(...(queue.length ? queue.slice(0, 2).map((q) => decision(q)) : [empty(nothing)]));
@@ -208,8 +265,8 @@ function render() {
   const messages = state.messages.slice().reverse();
   $("homeMessages").replaceChildren(...(messages.length ? messages.slice(0, 5).map((m) => el("button", { type: "button", onclick: () => show(m.invoiceId) },
     el("span", { className: "line" }, el("strong", {}, client(m.invoiceId)), el("span", { className: "hint" }, clock(m.sentAt))),
-    el("div", { className: "clip" }, m.body))) : [empty("Messages you send will appear here.")]));
-  $("messages").replaceChildren(...(messages.length ? messages.map(receipt) : [empty("No messages yet. Send follow-ups from Home.")]));
+    el("div", { className: "clip" }, m.body))) : [empty("Messages will appear here.")]));
+  $("messages").replaceChildren(...(messages.length ? messages.map(receipt) : [empty("No messages yet. Start from Home.")]));
   renderTable();
   if ($("drawer").open) renderDrawer();
 }
@@ -222,9 +279,13 @@ function route() {
 }
 
 async function refresh() {
+  if (document.body.className === "signed-out") return;
   try {
-    const text = await (await fetch("/state")).text();
-    if (text !== last) { last = text; state = JSON.parse(text); render(); }
+    const res = await fetch("/state");
+    if (res.status === 401) return signedOut();
+    const text = await res.text();
+    if (!res.ok) throw new Error(text);
+    if (text !== last) { last = text; state = JSON.parse(text); document.body.className = ""; $("auth").hidden = true; render(); }
   } catch {
     $("status").hidden = false;
     $("statusText").textContent = "Offline";
@@ -239,9 +300,10 @@ for (const form of document.querySelectorAll("form[data-post]")) form.addEventLi
   const ok = await call(form.dataset.post, Object.fromEntries(new FormData(form)), form.dataset.toast);
   button.disabled = false;
   if (!ok) return;
+  if ("keep" in form.dataset) return; // shows what is saved, so it is not cleared
   form.reset();
   for (const input of form.querySelectorAll(".current")) input.value = current;
-  if (form.dataset.post === "/import") $("importDialog").close();
+  if (form.closest("dialog.modal")) form.closest("dialog").close();
 });
 for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => $(b.dataset.open).showModal();
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
@@ -259,7 +321,27 @@ suggest("suggestions", "#instruction", demo ? [
   "Chase everything more than 30 days overdue",
   "Chase invoices above ₹50,000",
 ]);
-for (const node of document.querySelectorAll("[data-demo]")) node.hidden = !demo;
+
+$("sample").onclick = () => call("/sample", {}, "Sample invoices added");
+$("authSwitch").onclick = () => authMode(!signingUp);
+$("signOut").onclick = async () => { await call("/logout", {}); signedOut(); };
+$("authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("authSubmit").disabled = true;
+  try {
+    const res = await fetch(signingUp ? "/signup" : "/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData($("authForm")))) });
+    const out = await res.json();
+    if (out.error) $("authError").textContent = out.error;
+    else {
+      $("authForm").reset();
+      $("auth").hidden = true;
+      document.body.className = "loading";
+      await refresh();
+    }
+  } catch { $("authError").textContent = "Receipts is not reachable. Try again."; }
+  $("authSubmit").disabled = false;
+});
+authMode(false);
 suggest("replySuggestions", '[data-post="/reply"] input[name=text]', [
   "Already paid, mark it closed.",
   "I will pay on 5 January.",

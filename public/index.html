@@ -7,12 +7,30 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%232b46b9' d='M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z'/%3E%3Cpath stroke='white' stroke-width='1.8' d='M8 7h8M8 11h8M8 15h5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body class="loading">
+<div id="auth" hidden>
+  <form class="card" id="authForm">
+    <p class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z"/><path stroke="#fff" stroke-width="1.8" d="M8 7h8M8 11h8M8 15h5"/></svg>
+      Receipts
+    </p>
+    <h1 id="authTitle">Sign in</h1>
+    <p class="hint">Follow up on unpaid invoices, with proof behind every message.</p>
+    <label data-signup>Business name<input name="business" autocomplete="organization" maxlength="80"></label>
+    <label>Email<input name="email" type="email" required autocomplete="email"></label>
+    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <label data-signup id="codeField">Invite code<input name="code" autocomplete="off"></label>
+    <button class="primary" id="authSubmit">Sign in</button>
+    <p class="error" id="authError" role="alert"></p>
+    <button type="button" class="link" id="authSwitch">Create an account</button>
+  </form>
+</div>
+
 <aside>
   <a class="brand" href="#home">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z"/><path stroke="#fff" stroke-width="1.8" d="M8 7h8M8 11h8M8 15h5"/></svg>
     Receipts
-    <span class="pill blue mode" title="No email or WhatsApp is connected, so messages are saved here and not delivered.">Test mode</span>
+    
   </a>
   <nav>
     <a href="#home">Home</a>
@@ -22,6 +40,8 @@
   </nav>
   <div class="system">
     <p class="status down" id="status" role="status" hidden><span class="dot"></span><span id="statusText"></span></p>
+    <p class="hint" id="emailOff" hidden>Email is not connected. Send each message yourself by WhatsApp or your email app.</p>
+    <div class="account"><strong id="businessName"></strong><button type="button" class="link" id="signOut">Sign out</button></div>
     <button type="button" id="crash" class="ghost danger" data-demo hidden>Simulate a crash</button>
   </div>
 </aside>
@@ -33,11 +53,21 @@
       <p class="lede" id="totalSub"></p>
     </header>
 
+    <article class="card welcome" id="welcome" hidden>
+      <h2>Add your first invoices</h2>
+      <p class="hint">Add them one at a time or paste a CSV. Then tell Receipts who to follow up with.</p>
+      <div class="actions start">
+        <button type="button" class="primary" data-open="invoiceDialog">Add invoice</button>
+        <button type="button" data-open="importDialog">Import CSV</button>
+        <button type="button" class="ghost" id="sample">Try with sample data</button>
+      </div>
+    </article>
+
     <form class="composer" data-post="/instruct" data-toast="Working on it">
       <label for="instruction">Who should we follow up with?</label>
       <div class="row">
         <input id="instruction" name="text" required autocomplete="off" placeholder="For example, chase everything more than 30 days overdue">
-        <button class="primary">Send follow-ups</button>
+        <button class="primary" id="compose">Write follow-ups</button>
       </div>
       <div class="suggestions" id="suggestions"></div>
     </form>
@@ -71,7 +101,7 @@
   <section id="view-invoices" data-view="invoices" hidden>
     <header class="page bar">
       <h1>Invoices</h1>
-      <button type="button" data-open="importDialog">Import CSV</button>
+      <div class="actions flat"><button type="button" data-open="importDialog">Import CSV</button><button type="button" class="primary" data-open="invoiceDialog">Add invoice</button></div>
     </header>
     <div class="toolbar">
       <div class="tabs" id="tabs"></div>
@@ -91,7 +121,7 @@
   </section>
 
   <section id="view-messages" data-view="messages" hidden>
-    <header class="page"><h1>Messages</h1><p class="lede">Every message sent, with the records it was written from.</p></header>
+    <header class="page"><h1>Messages</h1><p class="lede">Every message, what happened to it, and the records it was written from.</p></header>
     <div class="narrow" id="messages"></div>
   </section>
 </main>
@@ -103,6 +133,14 @@
   </div>
   <div class="amount"><b id="dAmount"></b><span id="dStatus"></span></div>
   <div id="dActions"></div>
+
+  <h3>Client contact</h3>
+  <form class="grid" data-post="/contact" data-toast="Contact saved" data-keep id="contactForm">
+    <input type="hidden" name="invoiceId" class="current">
+    <label>Email<input name="email" type="email"></label>
+    <label>WhatsApp number<input name="phone" inputmode="tel"></label>
+    <button>Save contact</button>
+  </form>
 
   <h3>Record a payment</h3>
   <form class="grid" data-post="/payment" data-toast="Payment recorded">
@@ -127,11 +165,26 @@
 
 <dialog id="importDialog" class="modal" aria-labelledby="importTitle">
   <h2 id="importTitle">Import invoices</h2>
-  <p class="hint">Paste CSV with these columns. Amounts are in rupees and dates are YYYY-MM-DD.</p>
+  <p class="hint">Paste CSV with these columns. Amounts are in rupees and dates are YYYY-MM-DD. Email and phone may be left empty.</p>
   <form data-post="/import">
-    <textarea name="csv" rows="8" required aria-label="CSV">invoice_id,client,amount,due_date
+    <textarea name="csv" rows="8" required aria-label="CSV">invoice_id,client,amount,due_date,email,phone
 </textarea>
     <div class="actions"><button type="button" class="ghost" data-close>Cancel</button><button class="primary">Import</button></div>
+  </form>
+</dialog>
+
+<dialog id="invoiceDialog" class="modal" aria-labelledby="invoiceTitle">
+  <h2 id="invoiceTitle">Add invoice</h2>
+  <form data-post="/invoice" data-toast="Invoice added">
+    <div class="grid">
+      <label>Invoice number<input name="id" required maxlength="40"></label>
+      <label>Client name<input name="client" required maxlength="120"></label>
+      <label>Amount in rupees<input name="rupees" required inputmode="decimal"></label>
+      <label>Due date<input name="dueDate" type="date" required></label>
+      <label>Client email (optional)<input name="email" type="email"></label>
+      <label>WhatsApp number (optional)<input name="phone" inputmode="tel"></label>
+    </div>
+    <div class="actions"><button type="button" class="ghost" data-close>Cancel</button><button class="primary">Add invoice</button></div>
   </form>
 </dialog>
 

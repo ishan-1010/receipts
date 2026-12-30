@@ -5,25 +5,36 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import * as auth from "../src/auth.ts";
 import * as d from "../src/db.ts";
+import { startServer } from "../src/server.ts";
+import { createServer } from "node:http";
 
 const servers: ChildProcess[] = [];
 after(() => servers.forEach((s) => s.kill("SIGKILL")));
 
-function seeded(): string {
-  const path = join(mkdtempSync(join(tmpdir(), "receipts-srv-")), "r.db");
-  const db = d.openDb(path);
+const owner = { email: "owner@example.com", password: "a long password", business: "Studio One" };
+
+/** A data folder with one signed-up business and four overdue invoices. */
+async function seeded(): Promise<{ dir: string; db: d.Db }> {
+  const dir = mkdtempSync(join(tmpdir(), "receipts-srv-"));
+  const accounts = auth.openAccounts(dir);
+  const { token } = await auth.signup(accounts, owner);
+  const db = d.openDb(auth.businessDb(dir, auth.userFor(accounts, token)!.businessId));
   for (let n = 1; n <= 4; n++) d.addInvoice(db, { id: `INV-${n}`, client: `Client ${n}`, amountPaise: 100_000, dueDate: "2026-12-01" });
-  return path;
+  return { dir, db };
 }
-async function start(dbPath: string, itemDelay = 0) {
+async function start(dir: string, itemDelay = 0, env: Record<string, string> = {}, as = owner) {
   const child = spawn(process.execPath, ["--import", "tsx", "test/server-child.ts"],
-    { env: { ...process.env, RECEIPTS_DB: dbPath, ITEM_DELAY_MS: String(itemDelay) }, stdio: ["ignore", "pipe", "inherit"] });
+    { env: { ...process.env, RESEND_API_KEY: "", ...env, RECEIPTS_DATA: dir, ITEM_DELAY_MS: String(itemDelay) }, stdio: ["ignore", "pipe", "inherit"] });
   servers.push(child);
   const url = `http://127.0.0.1:${String((await once(child.stdout!, "data"))[0]).trim()}`;
-  const get = async (): Promise<any> => (await fetch(`${url}/state`)).json();
+  const json = { "content-type": "application/json" };
+  const login = await fetch(`${url}/login`, { method: "POST", headers: json, body: JSON.stringify(as) });
+  const cookie = login.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const get = async (): Promise<any> => (await fetch(`${url}/state`, { headers: { cookie } })).json();
   const post = async (path: string, body: object): Promise<any> =>
-    (await fetch(url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+    (await fetch(url + path, { method: "POST", headers: { ...json, cookie }, body: JSON.stringify(body) })).json();
   const until = async (ok: (s: any) => boolean) => {
     for (let n = 0; n < 200; n++) {
       const s = await get();
@@ -32,12 +43,12 @@ async function start(dbPath: string, itemDelay = 0) {
     }
     assert.fail(`never happened: ${JSON.stringify(await get())}`);
   };
-  return { child, url, get, post, until };
+  return { child, url, cookie, get, post, until };
 }
 const jobDone = (s: any) => s.jobs[0]?.status === "done";
 
 test("the KILL button replaces the worker and the job still completes", async () => {
-  const s = await start(seeded(), 500);
+  const s = await start((await seeded()).dir, 500);
   await s.post("/instruct", { text: "chase overdue" });
   const before = await s.until((x) => x.committedMessages >= 1);
   await s.post("/kill", {});
@@ -52,13 +63,13 @@ test("the KILL button replaces the worker and the job still completes", async ()
 });
 
 test("killing the whole server leaves one worker at a time, and the job still completes", async () => {
-  const dbPath = seeded();
-  const first = await start(dbPath, 700);
+  const { dir } = await seeded();
+  const first = await start(dir, 700);
   await first.post("/instruct", { text: "chase overdue" });
   const running = await first.until((x) => x.committedMessages >= 1 && x.lockPid);
   first.child.kill("SIGKILL");
   await once(first.child, "exit");
-  const second = await start(dbPath, 700);
+  const second = await start(dir, 700);
   const early = await second.get();
   assert.equal(early.lockPid, running.lockPid, "the orphan still holds the lock");
   assert.notEqual(early.workerPid, early.lockPid);
@@ -68,7 +79,7 @@ test("killing the whole server leaves one worker at a time, and the job still co
 });
 
 test("approvals are safe to repeat and never move money", async () => {
-  const s = await start(seeded());
+  const s = await start((await seeded()).dir);
   await s.post("/instruct", { text: "chase overdue" });
   await s.until(jobDone);
   await s.post("/reply", { id: "r1", invoiceId: "INV-1", text: "already paid" });
@@ -84,10 +95,9 @@ test("approvals are safe to repeat and never move money", async () => {
 });
 
 test("only the owner can put an invoice into dispute, and can resolve it", async () => {
-  const dbPath = seeded();
-  const db = d.openDb(dbPath);
+  const { dir, db } = await seeded();
   d.queueOwner(db, { sourceId: "r9", invoiceId: "INV-1", kind: "dispute", reason: "work incomplete" });
-  const s = await start(dbPath);
+  const s = await start(dir);
   const status = async () => (await s.get()).invoices.find((i: any) => i.id === "INV-1").status;
   assert.equal(await status(), "open");
   await s.post("/approve", { id: (await s.get()).queue[0].id, approved: true });
@@ -97,7 +107,7 @@ test("only the owner can put an invoice into dispute, and can resolve it", async
 });
 
 test("a final notice is not sent once the invoice is paid", async () => {
-  const s = await start(seeded());
+  const s = await start((await seeded()).dir);
   await s.post("/instruct", { text: "chase overdue" });
   const state = await s.until((x) => jobDone(x) && x.queue.length === 1);
   await s.post("/payment", { paymentId: "P1", invoiceId: "INV-4", rupees: "1000", paidOn: "2026-12-30" });
@@ -107,12 +117,12 @@ test("a final notice is not sent once the invoice is paid", async () => {
 });
 
 test("bad and cross-site requests are refused", async () => {
-  const s = await start(seeded());
+  const s = await start((await seeded()).dir);
   const form = await fetch(`${s.url}/kill`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
   assert.equal(form.status, 415);
   assert.match((await s.post("/reply", { invoiceId: "NOPE", text: "x" })).error, /unknown invoice/);
   assert.match((await s.post("/payment", { paymentId: "P", invoiceId: "INV-1", rupees: "abc", paidOn: "2026-12-30" })).error, /rupees/);
-  assert.match(await (await fetch(s.url)).text(), /Test mode/);
+  assert.match(await (await fetch(s.url)).text(), /<title>Receipts<\/title>/);
   assert.equal((await fetch(`${s.url}/?demo`)).status, 200);
   for (const [file, type] of [["/app.js", "javascript"], ["/app.css", "css"]]) {
     const res = await fetch(s.url + file);
@@ -120,4 +130,68 @@ test("bad and cross-site requests are refused", async () => {
     assert.match(res.headers.get("content-type")!, new RegExp(type!));
   }
   assert.equal((await fetch(`${s.url}/..%2Fpackage.json`)).status, 404);
+});
+
+test("nothing is readable or writable without signing in", async () => {
+  const s = await start((await seeded()).dir);
+  assert.equal((await fetch(`${s.url}/state`)).status, 401);
+  const anon = await fetch(`${s.url}/payment`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(anon.status, 401);
+  const foreign = await fetch(`${s.url}/kill`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, origin: "https://elsewhere.test" }, body: "{}" });
+  assert.equal(foreign.status, 403);
+  const page = await fetch(s.url);
+  assert.match(page.headers.get("content-security-policy")!, /default-src 'self'/);
+  assert.equal((await fetch(`${s.url}/healthz`)).status, 200);
+  await s.post("/logout", {});
+  assert.equal((await fetch(`${s.url}/state`, { headers: { cookie: s.cookie } })).status, 401);
+});
+
+test("one business never sees another's invoices", async () => {
+  const { dir } = await seeded();
+  const s = await start(dir, 0, { SIGNUP_CODE: "letmein" });
+  const res = await fetch(`${s.url}/signup`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "two@example.com", password: "another long one", business: "Studio Two", code: "letmein" }) });
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+  assert.match(res.headers.get("set-cookie")!, /HttpOnly; SameSite=Lax/);
+  const state: any = await (await fetch(`${s.url}/state`, { headers: { cookie } })).json();
+  assert.equal(state.invoices.length, 0);
+  assert.equal(state.business.name, "Studio Two");
+  assert.equal((await s.get()).invoices.length, 4);
+});
+
+test("with email connected, the worker delivers follow-ups through the provider", async () => {
+  const got: any[] = [];
+  const provider = createServer(async (req, res) => {
+    let text = "";
+    for await (const c of req) text += c;
+    got.push(JSON.parse(text));
+    res.writeHead(200, { "content-type": "application/json" }).end('{"id":"x"}');
+  });
+  await new Promise<void>((done) => provider.listen(0, "127.0.0.1", done));
+  const { dir } = await seeded();
+  const s = await start(dir, 0, { RESEND_API_KEY: "test", EMAIL_FROM: "bills@example.com",
+    RESEND_URL: `http://127.0.0.1:${(provider.address() as any).port}` });
+  await s.post("/contact", { invoiceId: "INV-1", email: "client1@example.com", phone: "" });
+  await s.post("/instruct", { text: "chase overdue" });
+  const state = await s.until((x) => jobDone(x) && x.messages.length === 3 && x.messages.every((m: any) => m.delivery));
+  assert.equal(state.emailOn, true);
+  assert.equal(got.length, 1);
+  assert.deepEqual(got[0].to, ["client1@example.com"]);
+  assert.equal(state.messages.find((m: any) => m.invoiceId === "INV-1").delivery.status, "sent");
+  provider.close();
+});
+
+test("a new invoice can be added by hand, and sample data only goes into an empty ledger", async () => {
+  const s = await start((await seeded()).dir);
+  await s.post("/invoice", { id: "N1", client: "New Co", rupees: "250", dueDate: "2026-12-05", email: "", phone: "9876543210" });
+  assert.equal((await s.get()).invoices.find((i: any) => i.id === "N1").phone, "919876543210");
+  assert.match((await s.post("/sample", {})).error, /empty/);
+});
+
+test("it refuses to be exposed without an invite code and https", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "receipts-open-"));
+  await assert.rejects(startServer(0, { dataDir, host: "0.0.0.0" }), /SIGNUP_CODE/);
+  process.env.PUBLIC_URL = "https://receipts.example.com"; // behind a proxy on the same machine
+  try { await assert.rejects(startServer(0, { dataDir }), /SIGNUP_CODE/); }
+  finally { delete process.env.PUBLIC_URL; }
 });
