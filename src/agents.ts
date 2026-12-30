@@ -11,7 +11,22 @@ export type Intent = (typeof INTENTS)[number];
 export const today = (deps: Deps = {}) => deps.today ?? new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 /** One bounded Omega run. The model can only act through the tools it is given. */
-export async function ask(name: string, instructions: string, input: string, tools: any[], deps: Deps = {}): Promise<void> {
+export async function ask(name: string, instructions: string, input: string, tools: any[], deps: Deps = {}, retries = 3): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await once(name, instructions, input, tools, deps);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (attempt >= retries || !/\b429\b/.test(message)) throw e;
+      // Free model tiers limit requests per minute. Wait as long as the provider asks, up to a minute.
+      const seconds = Math.min(Number(/retry(?:Delay"?:\s*"| in )([\d.]+)s/i.exec(message)?.[1] ?? 20), 60);
+      console.log(`${name}: rate limited, retrying in ${seconds}s`);
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+    }
+  }
+}
+
+async function once(name: string, instructions: string, input: string, tools: any[], deps: Deps): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const { providerFromModel } = deps;
   try {
@@ -38,7 +53,7 @@ export async function chooseTone(inv: d.Invoice, history: { body: string; sentAt
   });
   try {
     await ask("Collector", "Choose the tone of a payment reminder by calling choose_template once. Use friendly_reminder unless earlier reminders went unanswered.",
-      JSON.stringify({ dueDate: inv.dueDate, earlierMessages: history.map((h) => h.sentAt) }), [choose], deps);
+      JSON.stringify({ dueDate: inv.dueDate, earlierMessages: history.map((h) => h.sentAt) }), [choose], deps, 0);
   } catch { /* the friendly default below is always safe */ }
   return picked === "firm_reminder" ? "firm_reminder" : "friendly_reminder";
 }

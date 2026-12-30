@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chooseTone, handleReply } from "../src/agents.ts";
+import { chooseTone, classifyReply, handleReply } from "../src/agents.ts";
 import * as d from "../src/db.ts";
 import { toolModel } from "./fake.ts";
 
@@ -67,4 +67,15 @@ test("handling a reply twice reuses the first decision and sends once", async ()
   assert.equal(d.sentFor(db, "INV-1").length, 1);
   assert.equal(d.listQueue(db).length, 1);
   assert.equal(d.getInvoice(db, "INV-1")!.status, "disputed");
+});
+
+test("a rate limit is waited out, so a reply is not misread as unclear", async () => {
+  let runs = 0;
+  const ok = toolModel(() => [{ name: "record_reply", arguments: { intent: "dispute", promisedDate: "" } }]);
+  const deps = { today, providerFromModel: () => {
+    if (++runs < 3) throw new Error('failed: 429 [{"error":{"retryDelay": "0.01s"}}]');
+    return ok;
+  } };
+  assert.equal((await classifyReply("wrong amount", deps)).intent, "dispute");
+  assert.equal(runs, 3);
 });
