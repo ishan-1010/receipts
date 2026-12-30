@@ -1,0 +1,225 @@
+{
+  "model": "cross-encoder/nli-deberta-v3-base",
+  "mean": 0.6,
+  "below_1": 25,
+  "by_template": {
+    "friendly_reminder": 0.4,
+    "firm_reminder": 0.7,
+    "final_notice": 0.7,
+    "reference_request": 0.4,
+    "promise_ack": 0.4,
+    "passed_to_owner": 1.0
+  },
+  "messages": [
+    {
+      "template": "friendly_reminder",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding.",
+      "body": "Hi Kapoor, a friendly reminder that ₹1,20,000 is outstanding on invoice INV-102, due 5 October 2026. Could you let us know when to expect it?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "firm_reminder",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding. An earlier reminder has not been answered.",
+      "body": "Hi Kapoor, ₹1,20,000 on invoice INV-102, due 5 October 2026, is still outstanding. Please confirm a payment date.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "final_notice",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding. Earlier reminders have not been answered. The owner approved a final reminder.",
+      "body": "Hi Kapoor, this is a final reminder for ₹1,20,000 on invoice INV-102, due 5 October 2026. Please arrange payment or reply to us.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "reference_request",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding. The client says they have paid, but no such payment is recorded.",
+      "body": "Hi Kapoor, we can't see this payment yet. Could you share the transaction reference for invoice INV-102?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "promise_ack",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding. The client promised to pay. The promised date was recorded.",
+      "body": "Thank you. We have noted this and will check back.",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "passed_to_owner",
+      "facts": "The client is Kapoor. Invoice INV-102 is for ₹1,20,000 and was due on 5 October 2026. No payment has been received. ₹1,20,000 is outstanding. The client sent a message. It was passed to the business owner.",
+      "body": "Thank you. I have passed your message to the owner.",
+      "score": 1.0,
+      "reason": "1/1 claims supported"
+    },
+    {
+      "template": "friendly_reminder",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding.",
+      "body": "Hi Sharma, a friendly reminder that ₹85,000 is outstanding on invoice INV-101, due 10 November 2026. Could you let us know when to expect it?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "firm_reminder",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding. An earlier reminder has not been answered.",
+      "body": "Hi Sharma, ₹85,000 on invoice INV-101, due 10 November 2026, is still outstanding. Please confirm a payment date.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "final_notice",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding. Earlier reminders have not been answered. The owner approved a final reminder.",
+      "body": "Hi Sharma, this is a final reminder for ₹85,000 on invoice INV-101, due 10 November 2026. Please arrange payment or reply to us.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "reference_request",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding. The client says they have paid, but no such payment is recorded.",
+      "body": "Hi Sharma, we can't see this payment yet. Could you share the transaction reference for invoice INV-101?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "promise_ack",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding. The client promised to pay. The promised date was recorded.",
+      "body": "Thank you. We have noted this and will check back.",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "passed_to_owner",
+      "facts": "The client is Sharma. Invoice INV-101 is for ₹85,000 and was due on 10 November 2026. No payment has been received. ₹85,000 is outstanding. The client sent a message. It was passed to the business owner.",
+      "body": "Thank you. I have passed your message to the owner.",
+      "score": 1.0,
+      "reason": "1/1 claims supported"
+    },
+    {
+      "template": "friendly_reminder",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding.",
+      "body": "Hi Das, a friendly reminder that ₹20,000 is outstanding on invoice INV-105, due 20 November 2026. Could you let us know when to expect it?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "firm_reminder",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding. An earlier reminder has not been answered.",
+      "body": "Hi Das, ₹20,000 on invoice INV-105, due 20 November 2026, is still outstanding. Please confirm a payment date.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "final_notice",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding. Earlier reminders have not been answered. The owner approved a final reminder.",
+      "body": "Hi Das, this is a final reminder for ₹20,000 on invoice INV-105, due 20 November 2026. Please arrange payment or reply to us.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "reference_request",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding. The client says they have paid, but no such payment is recorded.",
+      "body": "Hi Das, we can't see this payment yet. Could you share the transaction reference for invoice INV-105?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "promise_ack",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding. The client promised to pay. The promised date was recorded.",
+      "body": "Thank you. We have noted this and will check back.",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "passed_to_owner",
+      "facts": "The client is Das. Invoice INV-105 is for ₹30,000 and was due on 20 November 2026. ₹10,000 has been received. ₹20,000 is outstanding. The client sent a message. It was passed to the business owner.",
+      "body": "Thank you. I have passed your message to the owner.",
+      "score": 1.0,
+      "reason": "1/1 claims supported"
+    },
+    {
+      "template": "friendly_reminder",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding.",
+      "body": "Hi Iyer, a friendly reminder that ₹64,000 is outstanding on invoice INV-103, due 1 December 2026. Could you let us know when to expect it?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "firm_reminder",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding. An earlier reminder has not been answered.",
+      "body": "Hi Iyer, ₹64,000 on invoice INV-103, due 1 December 2026, is still outstanding. Please confirm a payment date.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "final_notice",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding. Earlier reminders have not been answered. The owner approved a final reminder.",
+      "body": "Hi Iyer, this is a final reminder for ₹64,000 on invoice INV-103, due 1 December 2026. Please arrange payment or reply to us.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "reference_request",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding. The client says they have paid, but no such payment is recorded.",
+      "body": "Hi Iyer, we can't see this payment yet. Could you share the transaction reference for invoice INV-103?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "promise_ack",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding. The client promised to pay. The promised date was recorded.",
+      "body": "Thank you. We have noted this and will check back.",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "passed_to_owner",
+      "facts": "The client is Iyer. Invoice INV-103 is for ₹64,000 and was due on 1 December 2026. No payment has been received. ₹64,000 is outstanding. The client sent a message. It was passed to the business owner.",
+      "body": "Thank you. I have passed your message to the owner.",
+      "score": 1.0,
+      "reason": "1/1 claims supported"
+    },
+    {
+      "template": "friendly_reminder",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding.",
+      "body": "Hi Khan, a friendly reminder that ₹12,000 is outstanding on invoice INV-104, due 15 December 2026. Could you let us know when to expect it?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "firm_reminder",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding. An earlier reminder has not been answered.",
+      "body": "Hi Khan, ₹12,000 on invoice INV-104, due 15 December 2026, is still outstanding. Please confirm a payment date.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "final_notice",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding. Earlier reminders have not been answered. The owner approved a final reminder.",
+      "body": "Hi Khan, this is a final reminder for ₹12,000 on invoice INV-104, due 15 December 2026. Please arrange payment or reply to us.",
+      "score": 0.7,
+      "reason": "1/2 claims supported. 1 neutral"
+    },
+    {
+      "template": "reference_request",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding. The client says they have paid, but no such payment is recorded.",
+      "body": "Hi Khan, we can't see this payment yet. Could you share the transaction reference for invoice INV-104?",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "promise_ack",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding. The client promised to pay. The promised date was recorded.",
+      "body": "Thank you. We have noted this and will check back.",
+      "score": 0.4,
+      "reason": "0/1 claims supported. 1 neutral"
+    },
+    {
+      "template": "passed_to_owner",
+      "facts": "The client is Khan. Invoice INV-104 is for ₹12,000 and was due on 15 December 2026. No payment has been received. ₹12,000 is outstanding. The client sent a message. It was passed to the business owner.",
+      "body": "Thank you. I have passed your message to the owner.",
+      "score": 1.0,
+      "reason": "1/1 claims supported"
+    }
+  ]
+}

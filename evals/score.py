@@ -1,21 +1,39 @@
-"""Grounding check of every message the eval run sent, with Future AGI's Faithfulness metric."""
+"""Grounding check of outgoing messages against ledger records, with Future AGI's Faithfulness metric."""
 import json
 import sys
+from collections import defaultdict
 from pathlib import Path
 
+from fi.evals.metrics.hallucination import nli
 from fi.evals.metrics.hallucination.metrics import Faithfulness
-from fi.evals.metrics.hallucination.nli import _get_nli_pipeline
 
-# The library silently switches to word overlap if the model cannot load. That is not a grounding check.
-if not _get_nli_pipeline():
+# The library silently switches to word overlap if the model cannot load or a call fails.
+if not nli._get_nli_pipeline():
     sys.exit("NLI model did not load; refusing to score with the word-overlap fallback.")
 
-messages = json.loads(Path(__file__).with_name("results.json").read_text())["messages"]
-if not messages:
-    sys.exit("No messages in results.json.")
+
+def _no_fallback(*_):
+    raise SystemExit("The library tried the word-overlap fallback; scores would not be NLI scores.")
+
+
+nli.check_entailment_heuristic = _no_fallback
+
+results = Path(__file__).with_name("results")
+messages = json.loads((results / "messages.json").read_text())
 batch = Faithfulness().evaluate([{"response": m["body"], "context": m["facts"]} for m in messages])
-scores = [r.output for r in batch.eval_results]
-for message, score in zip(messages, scores):
-    if score < 1.0:
-        print(f"{score:.2f}  {message['body']}")
-print(f"faithfulness: mean {sum(scores) / len(scores):.3f} over {len(scores)} messages")
+
+by_template = defaultdict(list)
+for message, result in zip(messages, batch.eval_results):
+    message["score"], message["reason"] = result.output, result.reason
+    by_template[message["template"]].append(result.output)
+    print(f"{result.output:.2f}  {message['template']:<18} {message['body']}")
+
+scores = [m["score"] for m in messages]
+summary = {
+    "model": nli._NLI_MODEL,
+    "mean": round(sum(scores) / len(scores), 3),
+    "below_1": sum(s < 1 for s in scores),
+    "by_template": {t: round(sum(v) / len(v), 3) for t, v in by_template.items()},
+}
+(results / "grounding.json").write_text(json.dumps({**summary, "messages": messages}, indent=2, ensure_ascii=False))
+print(json.dumps(summary, indent=2))

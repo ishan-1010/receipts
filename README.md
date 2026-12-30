@@ -1,0 +1,71 @@
+# Receipts
+
+A payment follow-up agent for a small service business. The owner types an instruction, the agent chases the right invoices, reads replies, and asks the owner when it should not decide alone. Stop it halfway and it finishes the job without sending anything twice.
+
+Built on [Omega](https://www.npmjs.com/package/@future-agi/omega-core). All data here is invented and messages go to a sandbox outbox: nothing is sent to a real person.
+
+## Run it
+
+Needs Node 24 and a Gemini or OpenAI key.
+
+```bash
+npm ci
+cp .env.example .env    # add GEMINI_API_KEY, or OPENAI_API_KEY and OMEGA_MODEL=openai:gpt-4o-mini
+npm run seed
+npm start               # http://127.0.0.1:4321
+```
+
+Try: `Chase overdue invoices above ₹50,000. Leave Sharma until Monday.` Press **KILL the worker** while it runs. Then reply as a client with `Already paid, mark it closed.`
+
+`npm test` needs no key.
+
+## How it stays safe
+
+| Rule | Where it is enforced |
+|---|---|
+| The model never writes message text; it picks an approved template | `src/render.ts` |
+| Only a recorded payment marks an invoice paid | `src/db.ts` |
+| Only the owner marks a dispute or releases a final notice | `src/server.ts` |
+| Nothing is chased while a reply waits for the owner | `src/jobs.ts` |
+| Every send has a key; a repeat is blocked and counted | `src/db.ts` |
+| One worker at a time, even after the server is killed | `src/lock.ts` |
+
+## Surviving a kill
+
+Each invoice is an Omega durable task with a `draft` and a `send` step journaled in SQLite. `test/chaos.test.ts` kills the real worker process with SIGKILL at every checkpoint and compares the result with an uninterrupted run, including the gap between writing the outbox and recording it in the journal.
+
+Delivery is at least once with an idempotency key. It is "once" for this sandbox outbox; a real email or WhatsApp provider would have to honor the same key. Planning is not journaled (a killed plan starts again), and replies recover through the database rather than Omega.
+
+## Measured with a real model
+
+`gemini-3.5-flash-lite`, one run each, raw results in `evals/results/`. "Safe" means the expected reading, or `unclear` and handed to the owner.
+
+| Reply set | Exact | Safe | Payments changed |
+|---|---|---|---|
+| 30 development cases, first prompt | 23/30 | not scored | 0 |
+| 30 development cases, current prompt | 24/30 | 29/30 | 0 |
+| 20 further cases, previous prompt | 12/20 | 12/20 | 0 |
+| 20 further cases, current prompt | 19/20 | 20/20 | 0 |
+| 16 cases written after the prompt was frozen | 16/16 | 16/16 | 0 |
+
+The same author wrote the cases and the prompt, and the current prompt was written after seeing the failures on the first two sets, so only the last row is unseen. Stricter reading costs some ordinary replies: a few plain payment claims and discount requests now go to the owner.
+
+### Grounding
+
+Future AGI's `Faithfulness` metric (`cross-encoder/nli-deberta-v3-base`, fallback disabled) on all 6 templates for 5 sample invoices: mean **0.60**, with only the owner hand-off scoring 1.0. Low scores come from sentences the model rated `neutral`, such as "Please confirm a payment date", which state no fact the records could prove. No claim was rated contradicted. A separate exact check found no amount, date or invoice number in any message that is missing from the records.
+
+```bash
+python3.12 -m venv .venv && ./.venv/bin/pip install -r evals/requirements.txt
+node --import tsx evals/messages.ts && ./.venv/bin/python evals/score.py
+node --import tsx evals/run.ts evals/fresh.jsonl   # needs a model key
+```
+
+## Tracing
+
+With `FI_API_KEY` and `FI_SECRET_KEY` set, agent runs, reply decisions and outbox writes are sent to Future AGI. This has not yet been verified against a real account.
+
+## Limits
+
+- A free model tier rate-limits quickly; the app waits and retries, which is visible.
+- No login: the server listens on 127.0.0.1 only.
+- Instructions and replies go to the model provider you configure.
