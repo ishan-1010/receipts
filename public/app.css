@@ -168,3 +168,8 @@ dialog::backdrop { background:#141b2d59; }
   .grid { grid-template-columns:1fr; }
 }
 @media (prefers-reduced-motion:reduce) { * { animation:none !important; } }
+
+.run-actions:not(:has(button:not([hidden]))) { display: none; }
+.team { list-style: none; padding: 0; margin: 0 0 16px; }
+.team li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.code { font: 600 20px/1.4 ui-monospace, monospace; user-select: all; word-break: break-all; }

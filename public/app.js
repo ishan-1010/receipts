@@ -25,7 +25,7 @@ const FILTERS = { all: "All", overdue: "Overdue", paused: "Paused", disputed: "D
 
 let state = null, last = "", filter = "all", current = "", seenToast;
 const open = new Set();
-let signingUp = false;
+let authScreen = "signin";
 
 const client = (id) => state.invoices.find((i) => i.id === id)?.client ?? id;
 const statusOf = (i) => {
@@ -56,16 +56,22 @@ function signedOut() {
   last = "";
 }
 
-async function authMode(create) {
-  signingUp = create;
+async function authMode(mode) {
+  authScreen = mode;
+  const create = mode === "signup", forgot = mode === "recover";
   const { needsCode } = await (await fetch("/session")).json();
-  $("authTitle").textContent = create ? "Create your account" : "Sign in";
-  $("authSubmit").textContent = create ? "Create account" : "Sign in";
-  $("authSwitch").textContent = create ? "I already have an account" : "Create an account";
-  $("authForm").password.autocomplete = create ? "new-password" : "current-password";
+  const action = create ? "Create account" : forgot ? "Set new password" : "Sign in";
+  $("authTitle").textContent = create ? "Create your account" : forgot ? "Reset your password" : "Sign in";
+  $("authSubmit").textContent = action;
+  $("authSwitch").textContent = create ? "I already have an account" : forgot ? "Back to sign in" : "Create an account";
+  $("forgot").hidden = mode !== "signin";
+  $("passwordLabel").textContent = forgot ? "New password" : "Password";
+  $("authForm").password.autocomplete = mode === "signin" ? "current-password" : "new-password";
   for (const node of document.querySelectorAll("[data-signup]")) node.hidden = !create;
+  for (const node of document.querySelectorAll("[data-recover]")) node.hidden = !forgot;
   $("codeField").hidden = !create || !needsCode;
   $("authForm").business.required = create;
+  $("authForm").recovery.required = forgot;
   $("authError").textContent = "";
 }
 
@@ -162,19 +168,22 @@ function renderRun(down) {
   const sent = items.filter((i) => i.note === "sent").length;
   const verb = state.emailOn ? "sent" : "written";
   let title;
-  if (down && job.status !== "done") title = "Interrupted. Resuming where it stopped.";
+  if (down && (job.status === "ready" || job.status === "planning")) title = "Interrupted. Resuming where it stopped.";
+  else if (job.status === "stopped") title = items.length ? `Stopped. ${done} of ${items.length} done, ${items.length - done} not written.` : "Stopped before anything was written.";
   else if (job.status === "planning") title = "Reading your ledger and planning";
   else if (job.status === "failed") title = job.note.startsWith("planning failed") ? "Planning did not finish, so nothing was sent. Try again." : `Not done: ${job.note}`;
   else if (job.status === "ready") title = `Writing follow-ups, ${done} of ${items.length}`;
   else if (!items.length) title = "No invoice matched, so nothing was sent";
   else title = `Done. ${plural(sent, "follow-up")} ${verb}${items.length > sent ? `, ${items.length - sent} held for you or skipped` : ""}.`;
   if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
+  $("stop").hidden = !["planning", "ready"].includes(job.status);
+  $("resume").hidden = job.status !== "stopped";
   $("runTitle").textContent = title;
   $("runSub").textContent = `“${job.instruction}”` + (job.status !== "failed" && job.note ? ` Left out: ${job.note.split("\n").join("; ")}` : "");
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
   const rows = items.map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
-    const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : "Queued") : i.note;
+    const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : job.status === "stopped" ? "Not written" : "Queued") : i.note;
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
     return el("li", { className: kind }, el("span", { className: "mark" }), el("span", {}, `${inv.client}, ${inv.id}`),
       el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: "hint" }, label));
@@ -253,6 +262,13 @@ function render() {
   $("badge").hidden = !queue.length;
   renderRun(down);
   $("businessName").textContent = state.business.name;
+  const boss = state.business.role === "owner";
+  $("signedInAs").textContent = `Signed in as ${state.business.email}, ${boss ? "owner" : "teammate"} of ${state.business.name}.`;
+  $("teamForm").hidden = !boss;
+  $("team").replaceChildren(...state.team.map((m) => el("li", {}, el("span", {}, `${m.email}, ${m.role === "owner" ? "owner" : "teammate"}`),
+    boss && m.role === "member" ? el("button", { type: "button", className: "link", onclick: async () => {
+      if (await ask(`Remove ${m.email}?`, "They are signed out and cannot sign in again.", "Remove")) await call("/team/remove", { email: m.email }, "Removed");
+    } }, "Remove") : "")));
   $("emailOff").hidden = state.emailOn;
   $("compose").textContent = state.emailOn ? "Send follow-ups" : "Write follow-ups";
   $("welcome").hidden = state.invoices.length > 0;
@@ -323,17 +339,25 @@ suggest("suggestions", "#instruction", demo ? [
 ]);
 
 $("sample").onclick = () => call("/sample", {}, "Sample invoices added");
-$("authSwitch").onclick = () => authMode(!signingUp);
+$("authSwitch").onclick = () => authMode(authScreen === "signin" ? "signup" : "signin");
+$("forgot").onclick = () => authMode("recover");
+$("stop").onclick = () => call("/stop", {}, "Stopped");
+$("resume").onclick = () => call("/resume", {}, "Continuing");
 $("signOut").onclick = async () => { await call("/logout", {}); signedOut(); };
 $("authForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("authSubmit").disabled = true;
   try {
-    const res = await fetch(signingUp ? "/signup" : "/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData($("authForm")))) });
+    const fields = Object.fromEntries(new FormData($("authForm")));
+    if (authScreen === "recover") fields.code = fields.recovery;
+    const path = { signin: "/login", signup: "/signup", recover: "/recover" }[authScreen];
+    const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) });
     const out = await res.json();
     if (out.error) $("authError").textContent = out.error;
     else {
       $("authForm").reset();
+      if (out.recoveryCode) { $("recoveryCode").textContent = out.recoveryCode; $("codeDialog").showModal(); }
+      authMode("signin");
       $("auth").hidden = true;
       document.body.className = "loading";
       await refresh();
@@ -341,7 +365,7 @@ $("authForm").addEventListener("submit", async (e) => {
   } catch { $("authError").textContent = "Receipts is not reachable. Try again."; }
   $("authSubmit").disabled = false;
 });
-authMode(false);
+authMode("signin");
 suggest("replySuggestions", '[data-post="/reply"] input[name=text]', [
   "Already paid, mark it closed.",
   "I will pay on 5 January.",

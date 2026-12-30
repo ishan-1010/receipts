@@ -195,3 +195,40 @@ test("it refuses to be exposed without an invite code and https", async () => {
   try { await assert.rejects(startServer(0, { dataDir }), /SIGNUP_CODE/); }
   finally { delete process.env.PUBLIC_URL; }
 });
+
+test("a running job can be stopped halfway and continued without repeating a message", async () => {
+  const s = await start((await seeded()).dir, 500);
+  await s.post("/instruct", { text: "chase overdue" });
+  await s.until((x) => x.committedMessages >= 1);
+  await s.post("/stop", {});
+  await new Promise((r) => setTimeout(r, 1800));
+  const halted = await s.get();
+  assert.equal(halted.jobs[0].status, "stopped");
+  assert.ok(halted.committedMessages >= 1 && halted.committedMessages < 3);
+  await s.post("/resume", {});
+  const done = await s.until(jobDone);
+  assert.equal(done.committedMessages, 3);
+  assert.equal(done.duplicateAttemptsBlocked, 0);
+});
+
+test("a job stopped while planning sends nothing until continued", async () => {
+  const s = await start((await seeded()).dir, 500);
+  await s.post("/instruct", { text: "chase overdue" });
+  await s.post("/stop", {});
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await s.get()).committedMessages, 0);
+  assert.equal((await s.get()).jobs[0].status, "stopped");
+  await s.post("/resume", {});
+  assert.equal((await s.until(jobDone)).committedMessages, 3);
+});
+
+test("an owner can add a teammate over the web and the teammate sees the same ledger", async () => {
+  const s = await start((await seeded()).dir);
+  await s.post("/team/add", { email: "helper@example.com", password: "temporary pass 1" });
+  assert.equal((await s.get()).team.length, 2);
+  const res = await fetch(`${s.url}/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "helper@example.com", password: "temporary pass 1" }) });
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+  const seen: any = await (await fetch(`${s.url}/state`, { headers: { cookie } })).json();
+  assert.equal(seen.invoices.length, 4);
+  assert.equal(seen.business.role, "member");
+});

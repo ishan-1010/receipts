@@ -18,11 +18,13 @@
     <p class="hint">Follow up on unpaid invoices, with proof behind every message.</p>
     <label data-signup>Business name<input name="business" autocomplete="organization" maxlength="80"></label>
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
-    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <label data-recover hidden>Recovery code<input name="recovery" autocomplete="off"></label>
+    <label><span id="passwordLabel">Password</span><input name="password" type="password" required autocomplete="current-password"></label>
     <label data-signup id="codeField">Invite code<input name="code" autocomplete="off"></label>
     <button class="primary" id="authSubmit">Sign in</button>
     <p class="error" id="authError" role="alert"></p>
     <button type="button" class="link" id="authSwitch">Create an account</button>
+    <button type="button" class="link" id="forgot">Forgot password?</button>
   </form>
 </div>
 
@@ -41,7 +43,7 @@
   <div class="system">
     <p class="status down" id="status" role="status" hidden><span class="dot"></span><span id="statusText"></span></p>
     <p class="hint" id="emailOff" hidden>Email is not connected. Send each message yourself by WhatsApp or your email app.</p>
-    <div class="account"><strong id="businessName"></strong><button type="button" class="link" id="signOut">Sign out</button></div>
+    <div class="account"><strong id="businessName"></strong><button type="button" class="link" data-open="accountDialog">Account and team</button><button type="button" class="link" id="signOut">Sign out</button></div>
     <button type="button" id="crash" class="ghost danger" data-demo hidden>Simulate a crash</button>
   </div>
 </aside>
@@ -75,6 +77,7 @@
     <article class="card" id="run" hidden>
       <h2 id="runTitle"></h2>
       <p class="hint" id="runSub"></p>
+      <div class="actions start run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
       <ol class="track" id="track"></ol>
     </article>
 
@@ -186,6 +189,32 @@
     </div>
     <div class="actions"><button type="button" class="ghost" data-close>Cancel</button><button class="primary">Add invoice</button></div>
   </form>
+</dialog>
+
+<dialog id="accountDialog" class="modal" aria-labelledby="accountTitle">
+  <h2 id="accountTitle">Account and team</h2>
+  <p class="hint" id="signedInAs"></p>
+  <h3>Change your password</h3>
+  <form class="grid" data-post="/password" data-toast="Password changed">
+    <label>Current password<input name="current" type="password" required autocomplete="current-password"></label>
+    <label>New password<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+    <button>Change password</button>
+  </form>
+  <h3>Team</h3>
+  <ul class="team" id="team"></ul>
+  <form class="grid" data-post="/team/add" data-toast="Teammate added" id="teamForm">
+    <label>Their email<input name="email" type="email" required autocomplete="off"></label>
+    <label>A first password for them<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+    <button>Add teammate</button>
+  </form>
+  <div class="actions"><button type="button" class="ghost" data-close>Close</button></div>
+</dialog>
+
+<dialog id="codeDialog" class="modal" aria-labelledby="codeTitle">
+  <h2 id="codeTitle">Save your recovery code</h2>
+  <p>It resets your password if you forget it. It is shown only once.</p>
+  <p class="code" id="recoveryCode"></p>
+  <div class="actions"><button type="button" class="primary" data-close>I have saved it</button></div>
 </dialog>
 
 <dialog id="confirm" class="modal" aria-labelledby="confirmTitle">

@@ -8,7 +8,7 @@ import { today } from "./agents.ts";
 import * as auth from "./auth.ts";
 import { importCsv, toPaise } from "./csv.ts";
 import * as d from "./db.ts";
-import { blockedReason, createJob, facts, initJobs, listItems, listJobs } from "./jobs.ts";
+import { blockedReason, createJob, facts, initJobs, listItems, listJobs, resumeJob, stopJob } from "./jobs.ts";
 import * as mail from "./mail.ts";
 import { render } from "./render.ts";
 import { seed } from "./seed.ts";
@@ -134,7 +134,7 @@ export async function startServer(port: number, opts: Options = {}) {
     const payments = all(db, "SELECT * FROM payments");
     const kills = killLog.filter((k) => k.businessId === user.businessId);
     return {
-      business: { name: user.businessName, email: user.email }, emailOn: !!mail.mailConfig(), demoAllowed: demo,
+      business: { name: user.businessName, email: user.email, role: user.role }, team: auth.members(accounts, user.businessId), emailOn: !!mail.mailConfig(), demoAllowed: demo,
       invoices: d.listInvoices(db).map((i) => ({ ...i, outstandingPaise: d.outstandingPaise(db, i.id), payments: payments.filter((p) => p.invoiceId === i.id) })),
       messages, queue: d.listQueue(db), items: listItems(db), jobs: listJobs(db),
       replies: all(db, "SELECT * FROM replies ORDER BY receivedAt"),
@@ -155,6 +155,8 @@ export async function startServer(port: number, opts: Options = {}) {
       modelCalls(user.businessId);
       return { jobId: createJob(db, instruction) };
     },
+    "/stop": (db) => (stopJob(db), { state: "stopped" }),
+    "/resume": (db) => (resumeJob(db), { state: "resumed" }),
     // Stored before we answer, so an accepted reply cannot be lost.
     "/reply": (db, b, user) => {
       const id = invoiceId(db, b.invoiceId), reply = text(b.text, "reply", 2000);
@@ -213,17 +215,33 @@ export async function startServer(port: number, opts: Options = {}) {
     if (!req.headers["content-type"]?.startsWith("application/json")) return void reply(415, { error: "send JSON" });
     if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return void reply(403, { error: "request came from another site" });
 
-    if (path === "/login" || path === "/signup") {
+    if (path === "/login" || path === "/signup" || path === "/recover") {
       const b = await body(req);
       if (path === "/signup") signups("all");
-      const session = path === "/login" ? await auth.login(accounts, b.email, b.password) : await auth.signup(accounts, b, signupCode);
+      const session: { token: string; recoveryCode?: string } = path === "/login" ? await auth.login(accounts, b.email, b.password)
+        : path === "/recover" ? await auth.recover(accounts, b.email, b.code, b.password)
+        : await auth.signup(accounts, b, signupCode);
       ledger(auth.userFor(accounts, session.token)!.businessId);
-      return void reply(200, { ok: true }, { "set-cookie": cookie(session.token, auth.SESSION_DAYS * 86_400) });
+      return void reply(200, { ok: true, recoveryCode: session.recoveryCode }, { "set-cookie": cookie(session.token, auth.SESSION_DAYS * 86_400) });
     }
     if (!user) return void reply(401, { error: "sign in first" });
     if (path === "/logout") {
       auth.logout(accounts, token);
       return void reply(200, { ok: true }, { "set-cookie": cookie("", 0) });
+    }
+    if (path === "/password") {
+      const b = await body(req);
+      await auth.changePassword(accounts, token, b.current, b.password);
+      return void reply(200, { state: "changed" });
+    }
+    if (path === "/team/add") {
+      const b = await body(req);
+      await auth.addMember(accounts, token, b.email, b.password);
+      return void reply(200, { state: "added" });
+    }
+    if (path === "/team/remove") {
+      auth.removeMember(accounts, token, (await body(req)).email);
+      return void reply(200, { state: "removed" });
     }
     const db = ledger(user.businessId);
     if (path === "/kill") {
@@ -258,8 +276,8 @@ export async function startServer(port: number, opts: Options = {}) {
 
 if (import.meta.main) {
   if (existsSync(".env")) process.loadEnvFile(".env");
-  // A short pause between messages keeps a recovery demonstration visible on a local run.
-  if (!process.env.HOST && !process.env.PUBLIC_URL) process.env.ITEM_DELAY_MS ??= "1500";
+  // A short pause between messages, so the owner can watch a run and stop it.
+  process.env.ITEM_DELAY_MS ??= "1500";
   const s = await startServer(Number(process.env.PORT || 4321));
   console.log(`Receipts on ${process.env.PUBLIC_URL || `http://127.0.0.1:${s.port}`}`);
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { void s.close().then(() => process.exit(0)); });

@@ -9,7 +9,7 @@ import { render, type Facts, type TemplateId } from "./render.ts";
 import { mark } from "./tracing.ts";
 
 export type Action = "reminder" | "firm_reminder" | "final_notice";
-export type Job = { id: string; instruction: string; status: "planning" | "ready" | "done" | "failed"; note: string };
+export type Job = { id: string; instruction: string; status: "planning" | "ready" | "stopped" | "done" | "failed"; note: string };
 export type Item = { jobId: string; seq: number; invoiceId: string; action: Action; round: number; status: "todo" | "done" | "failed"; note: string };
 
 const all = <T>(db: d.Db, sql: string, ...a: (string | number)[]) => db.prepare(sql).all(...a).map((r) => ({ ...r }) as T);
@@ -44,6 +44,17 @@ export const markReady = (db: d.Db, jobId: string): void => {
 export const finishJob = (db: d.Db, jobId: string, status: "done" | "failed", note = ""): void => {
   db.prepare("UPDATE jobs SET status = ?, note = ? WHERE id = ?").run(status, note, jobId);
 };
+
+/** Stops after the message being written. What is already written stays. */
+export const stopJob = (db: d.Db): void => {
+  db.prepare("UPDATE jobs SET status = 'stopped' WHERE status IN ('planning', 'ready')").run();
+};
+/** Continues a stopped job. One stopped before it had a plan is planned again. */
+export const resumeJob = (db: d.Db): void => {
+  db.prepare(`UPDATE jobs SET status = CASE WHEN EXISTS (SELECT 1 FROM items WHERE jobId = jobs.id) THEN 'ready' ELSE 'planning' END
+    WHERE status = 'stopped' AND rowid = (SELECT MAX(rowid) FROM jobs)`).run();
+};
+const statusOf = (db: d.Db, jobId: string) => all<Job>(db, "SELECT * FROM jobs WHERE id = ?", jobId)[0]?.status;
 
 /** Why this invoice must not be chased right now, or "" if it may be. Checked again just before sending. */
 export function blockedReason(db: d.Db, inv: d.Invoice, day: string): string {
@@ -111,6 +122,7 @@ export async function runJob(db: d.Db, jobId: string, journalPath: string, deps:
   const delay = Number(process.env.ITEM_DELAY_MS ?? 0);
   for (const item of listItems(db).filter((i) => i.jobId === jobId && i.status === "todo")) {
     if (delay) await new Promise((r) => setTimeout(r, delay));
+    if (statusOf(db, jobId) === "stopped") return;
     let status = "done", note = "";
     try { note = await runItem(db, item, journal, deps); }
     catch (e) { status = "failed"; note = (e as Error).message; }
@@ -118,7 +130,7 @@ export async function runJob(db: d.Db, jobId: string, journalPath: string, deps:
     db.prepare("UPDATE items SET status = ?, note = ? WHERE jobId = ? AND seq = ?").run(status, note, jobId, item.seq);
   }
   checkpoint("before_job_done");
-  finishJob(db, jobId, "done");
+  if (statusOf(db, jobId) !== "stopped") finishJob(db, jobId, "done");
 }
 
 /** One pass over all pending work. Everything it needs is on disk, so it can be run again after any crash. */

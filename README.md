@@ -93,9 +93,11 @@ docker run -p 4321:4321 -v receipts-data:/data --env-file .env receipts
 
 `npm run backup` writes a consistent copy of every database to `data/backups/`.
 
-## Current scope
+## Accounts, control and scope
 
-- One owner per business; no password reset or incoming email reading yet.
+- Stop a run halfway and continue it later. Messages already written are not written again.
+- An owner can add teammates, and each person can change their password. A recovery code, shown once at sign-up, resets a forgotten one.
+- Client replies are pasted in; incoming email is not read yet.
 - One server with local SQLite files, suited to a small number of businesses.
 - Instructions and replies go to the model provider you configure; client addresses and message text go to the email provider.
 - Optional tracing: set `FI_API_KEY` and `FI_SECRET_KEY`. Each agent run appears in Future AGI as its own trace (projects `Planner` and `Collector`), with outbox events under `receipts`.
