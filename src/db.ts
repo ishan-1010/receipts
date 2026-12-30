@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS outbox (key TEXT PRIMARY KEY, invoiceId TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS blocked (key TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS replies (id TEXT PRIMARY KEY, invoiceId TEXT NOT NULL, text TEXT NOT NULL,
   receivedAt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', intent TEXT);
+CREATE TABLE IF NOT EXISTS decisions (replyId TEXT PRIMARY KEY, intent TEXT NOT NULL, promisedDate TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS queue (id INTEGER PRIMARY KEY, sourceId TEXT UNIQUE NOT NULL, invoiceId TEXT NOT NULL,
   kind TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending');
 `;
@@ -95,6 +96,17 @@ export const pause = (db: Db, client: string, until: string): void => {
   if (!isDate(until)) throw new Error("pause date must be YYYY-MM-DD");
   db.prepare("UPDATE invoices SET pausedUntil = ? WHERE lower(client) = lower(?)").run(until, client);
 };
+
+export const pauseInvoice = (db: Db, id: string, until: string): void => {
+  if (!isDate(until)) throw new Error("pause date must be YYYY-MM-DD");
+  db.prepare("UPDATE invoices SET pausedUntil = ? WHERE id = ?").run(until, id);
+};
+
+/** The first decision about a reply wins, so a retry after a crash acts the same way. */
+export function decideReply(db: Db, replyId: string, d?: { intent: string; promisedDate: string }) {
+  if (d) db.prepare("INSERT OR IGNORE INTO decisions VALUES (?, ?, ?)").run(replyId, d.intent, d.promisedDate);
+  return rows<{ intent: string; promisedDate: string }>(db, "SELECT intent, promisedDate FROM decisions WHERE replyId = ?", replyId)[0];
+}
 
 export function listOverdue(db: Db, today: string): Overdue[] {
   return rows<Invoice & { remindersSent: number }>(db,
