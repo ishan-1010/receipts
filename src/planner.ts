@@ -1,6 +1,7 @@
 import { tool } from "@future-agi/omega-core";
 import { ask, today, type Deps } from "./agents.ts";
 import * as d from "./db.ts";
+import { limitsIn } from "./limits.ts";
 import { addItem, finishJob, listJobs, markReady, type Action } from "./jobs.ts";
 
 /**
@@ -13,9 +14,11 @@ export async function planJob(db: d.Db, jobId: string, deps: Deps = {}): Promise
   const day = today(deps);
   const items = new Map<string, Action>();
   const pauses = new Map<string, string>();
-  const skipped: string[] = [];
+  const skipped = new Map<string, string>();
   let refused = "";
   const overdue = d.listOverdue(db, day);
+  const outside = limitsIn(job.instruction);
+  const clients = new Set(d.listInvoices(db).map((i) => i.client.toLowerCase()));
   const no = (error: string) => ({ ok: false, error });
 
   const tools = [
@@ -41,7 +44,7 @@ export async function planJob(db: d.Db, jobId: string, deps: Deps = {}): Promise
       name: "skip",
       description: "Record why an overdue invoice is left out.",
       inputSchema: { invoiceId: "string", reason: "string" },
-      execute: ({ invoiceId, reason }: { invoiceId: string; reason: string }) => { skipped.push(`${invoiceId}: ${reason}`); return { ok: true }; },
+      execute: ({ invoiceId, reason }: { invoiceId: string; reason: string }) => { skipped.set(invoiceId, reason); return { ok: true }; },
     }),
     tool({
       name: "pause_client",
@@ -49,6 +52,7 @@ export async function planJob(db: d.Db, jobId: string, deps: Deps = {}): Promise
       inputSchema: { client: "string", until: "string" },
       execute: ({ client, until }: { client: string; until: string }) => {
         if (!d.isDate(until) || until < day) return no("until must be a date today or later");
+        if (!clients.has(client.toLowerCase())) return no("there is no client with that name");
         pauses.set(client.toLowerCase(), until);
         return { ok: true };
       },
@@ -76,12 +80,17 @@ export async function planJob(db: d.Db, jobId: string, deps: Deps = {}): Promise
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const [client, until] of pauses) d.pause(db, client, until);
+    // The owner's own limits beat the model's picks and its reasons.
+    for (const invoice of overdue) {
+      const why = outside(invoice);
+      if (why) { items.delete(invoice.id); skipped.set(invoice.id, why); }
+    }
     for (const [invoiceId, action] of items) {
       if (pauses.has(d.getInvoice(db, invoiceId)!.client.toLowerCase())) continue;
       try { addItem(db, jobId, invoiceId, action); added++; }
-      catch (e) { skipped.push(`${invoiceId}: ${(e as Error).message}`); }
+      catch (e) { skipped.set(invoiceId, (e as Error).message); }
     }
-    db.prepare("UPDATE jobs SET note = ? WHERE id = ?").run(skipped.join("\n"), jobId);
+    db.prepare("UPDATE jobs SET note = ? WHERE id = ?").run([...skipped].map(([id, why]) => `${id}: ${why}`).join("\n"), jobId);
     markReady(db, jobId);
     db.exec("COMMIT");
   } catch (e) {
