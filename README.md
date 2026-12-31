@@ -87,6 +87,12 @@ node --import tsx evals/messages.ts && ./.venv/bin/python evals/score.py
 node --import tsx evals/run.ts evals/fresh.jsonl   # needs a model key
 ```
 
+## Tracing
+
+With `FI_API_KEY` and `FI_SECRET_KEY` set, every agent run shows up in Future AGI step by step: each model call, each tool call, tokens and cost.
+
+![One planner run in Future AGI: three model calls and two tool calls, list_overdue and add_to_plan, with tokens and cost](docs/images/trace.png)
+
 ## Put it on a server
 
 The server listens only on your machine unless told otherwise, and refuses to be exposed without `SIGNUP_CODE` and an `https` `PUBLIC_URL`. Run it behind a proxy that provides HTTPS.
