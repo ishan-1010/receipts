@@ -1,8 +1,9 @@
 :root {
-  --bg:#f7f8fa; --panel:#fff; --ink:#141b2d; --soft:#5b6478; --line:#e3e6ec; --strong:#cfd4de;
-  --brand:#2b46b9; --brand-dark:#223896; --brand-tint:#eef1fc;
-  --green:#0f6b47; --green-tint:#e6f4ee; --amber:#875500; --amber-tint:#fdf1dc; --red:#b3262b; --red-tint:#fcebec;
-  --radius:10px;
+  /* A shopkeeper's bahi-khata: red cloth binding, cream ruled paper, blue-black ink. */
+  --bg:#fbf6ea; --panel:#fffdf6; --ink:#1c2340; --soft:#5f5a4e; --line:#e6dcc2; --strong:#cdbf9a;
+  --brand:#9e2b25; --brand-dark:#7f1f1a; --brand-tint:#f6e7dc; --thread:#e9c46a;
+  --green:#1f6b45; --green-tint:#e4efe2; --amber:#7a5200; --amber-tint:#fbecc6; --red:#b3262b; --red-tint:#f9e2de;
+  --radius:6px; --serif:"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
@@ -173,3 +174,86 @@ dialog::backdrop { background:#141b2d59; }
 .team { list-style: none; padding: 0; margin: 0 0 16px; }
 .team li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
 .code { font: 600 20px/1.4 ui-monospace, monospace; user-select: all; word-break: break-all; }
+
+/* Account book */
+h1, h2, h3, .brand, .stats b, .amount b { font-family:var(--serif); }
+h1 { font-size:44px; }
+h2 { font-size:17px; }
+body > aside { background:var(--brand); border-right:0; box-shadow:inset -10px 0 0 #00000022; color:#fdf1dc; }
+body > aside::after { content:""; position:absolute; top:0; bottom:0; right:14px; border-left:2px dashed #e9c46a99; }
+body > aside .brand, body > aside .brand svg, body > aside button.link, body > aside .hint, body > aside .status { color:#fdf1dc; }
+body > aside .brand { font-size:24px; }
+body > aside nav a { color:#f6d9cf; margin-right:14px; }
+body > aside nav a:hover { background:#ffffff14; color:#fff; }
+body > aside nav a[aria-current] { background:var(--bg); color:var(--brand); }
+body > aside .badge { background:var(--thread); color:var(--ink); }
+body > aside .system { border-color:#ffffff2e; margin-right:14px; }
+body > aside button.ghost.danger { color:#fdf1dc; border:1px dashed #e9c46a99; }
+main { background:linear-gradient(90deg, transparent 22px, #9e2b2540 22px 23px, transparent 23px 27px, #9e2b2540 27px 28px, transparent 28px); }
+.composer { border:2px solid var(--ink); border-radius:var(--radius); box-shadow:6px 6px 0 #1c23401a; }
+.composer label { font-family:var(--serif); font-size:20px; }
+
+/* How old the money is */
+.ages { display:flex; gap:3px; margin-top:16px; }
+.ages:empty { display:none; }
+.ages button { flex:1 1 0; min-width:150px; text-align:left; border:0; border-radius:3px; padding:10px 14px; white-space:normal; color:#fff; font-weight:500; line-height:1.35; }
+.ages b { display:block; font:700 20px/1.3 var(--serif); }
+.ages span { display:block; font-size:12px; opacity:.92; }
+.ages .young { background:#8a6a14; } .ages .young:hover { background:#765a10; }
+.ages .old { background:#a8481f; } .ages .old:hover { background:#8f3c18; }
+.ages .oldest { background:var(--brand); } .ages .oldest:hover { background:var(--brand-dark); }
+
+/* Ink stamps */
+.stamp { display:inline-block; border:2px solid currentColor; border-radius:4px; padding:0 8px; font:700 13px/1.6 var(--serif); transform:rotate(-4deg); white-space:nowrap; }
+.track li { padding:11px 0; }
+.track .hint { color:var(--soft); }
+.track .sent .stamp { color:var(--green); }
+.track .held .stamp { color:var(--amber); }
+.track .failed .stamp { color:var(--red); }
+.stamp.fresh { animation:thump .28s cubic-bezier(.2,1.6,.4,1); }
+@keyframes thump { from { transform:rotate(-12deg) scale(2); opacity:0; } }
+.left-out { list-style:none; margin-top:12px; padding:10px 12px; border:1px dashed var(--strong); border-radius:var(--radius); font-size:13px; color:var(--soft); }
+.left-out:empty { display:none; }
+.left-out li::before { content:"Left out "; font-weight:700; color:var(--brand); }
+
+.stats { background:none; border:0; border-top:1px solid var(--ink); border-bottom:3px double var(--ink); border-radius:0; }
+.stats div { background:var(--bg); }
+
+/* Each message is a slip torn from a receipt book. */
+.receipt { border:0; border-radius:0; background:#fffefa; padding:18px 18px 22px; margin-bottom:14px; filter:drop-shadow(0 2px 3px #1c234026);
+  -webkit-mask:conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask:conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
+.receipt > p { font:16px/1.55 var(--serif); }
+.receipt dl { border-top:1px dashed var(--ink); }
+
+th { border-bottom:2px solid var(--ink); }
+.num { font-family:var(--serif); font-size:15px; }
+.late { font-weight:700; color:#8a6a14; }
+.late.old { color:#a8481f; }
+.late.oldest { color:var(--brand); }
+
+.fold { border-bottom:1px solid var(--line); padding:12px 0; }
+.fold summary { cursor:pointer; font-weight:650; }
+.fold form { margin-top:12px; }
+
+/* Sign-in: the promise, and what it looks like kept. */
+#auth { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); padding:0; place-items:stretch; }
+#auth .cover { background:var(--brand); color:#fdf1dc; padding:64px; display:flex; flex-direction:column; justify-content:center; gap:28px; box-shadow:inset -10px 0 0 #00000022; }
+.cover h2 { font-size:46px; line-height:1.15; max-width:12em; }
+.cover p { font-size:17px; max-width:30em; }
+.cover .receipt { max-width:380px; color:var(--ink); transform:rotate(-2deg); }
+.cover .receipt .stamp { color:var(--green); margin-top:10px; }
+.cover .receipt small { display:block; color:var(--soft); margin-top:8px; }
+#authForm { align-self:center; justify-self:center; margin:20px; }
+
+@media (max-width:760px) {
+  h1 { font-size:34px; }
+  body > aside { box-shadow:none; }
+  body > aside::after { display:none; }
+  body > aside nav a, body > aside .system { margin-right:0; }
+  main { background:none; }
+  #auth { grid-template-columns:minmax(0,1fr); }
+  #auth .cover { padding:32px 20px; }
+  .cover h2 { font-size:30px; }
+  .cover .receipt { display:none; }
+  .ages { flex-direction:column; }
+}

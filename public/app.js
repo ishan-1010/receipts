@@ -34,6 +34,12 @@ const statusOf = (i) => {
   if (i.pausedUntil && i.pausedUntil >= state.today) return ["paused", `Paused to ${date(i.pausedUntil).slice(0, -5)}`, "blue"];
   return i.dueDate < state.today ? ["overdue", "Overdue", "amber"] : ["upcoming", "Not due", "blue"];
 };
+const daysLate = (i) => Math.round((Date.parse(state.today) - Date.parse(i.dueDate)) / 86_400_000);
+const ageOf = (days) => (days > 60 ? "oldest" : days > 30 ? "old" : "young");
+const stamped = new Set();
+const AGES = [["oldest", "Over 60 days late", "Chase everything more than 60 days overdue"],
+  ["old", "31 to 60 days late", "Chase everything more than 30 days overdue, but skip disputes."],
+  ["young", "Up to 30 days late", "Chase everything that is overdue"]];
 const waiting = () => state.queue.filter((q) => q.state === "pending" || q.state === "approved");
 
 function toast(text, bad = false) {
@@ -142,6 +148,7 @@ function receipt(m) {
   const inv = state.invoices.find((i) => i.id === m.invoiceId);
   const r = m.receipt;
   const rows = [
+    ["Invoice", `${inv.id}, ${inv.client}`],
     ["Invoice total", rupees(inv.amountPaise)],
     ["Payments", inv.payments.map((p) => `${p.paymentId} ${rupees(p.paise)}`).join(", ") || "none"],
     ["Owed when written", rupees(r.amountPaise)],
@@ -150,7 +157,7 @@ function receipt(m) {
     ["Sent because", r.jobId ? "your instruction" : r.approvedQueueItem ? "you approved it" : "the client replied"],
     ...(demo ? [["Repeats blocked", String(m.blockedRetries)], ["Reference", m.key]] : []),
   ];
-  const proof = el("details", { open: open.has(m.key) }, el("summary", {}, "View receipt"),
+  const proof = el("details", { open: open.has(m.key) }, el("summary", {}, "Where these numbers came from"),
     el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
   proof.addEventListener("toggle", () => (proof.open ? open.add(m.key) : open.delete(m.key)));
   return el("article", { className: "card receipt" },
@@ -179,14 +186,19 @@ function renderRun(down) {
   $("stop").hidden = !["planning", "ready"].includes(job.status);
   $("resume").hidden = job.status !== "stopped";
   $("runTitle").textContent = title;
-  $("runSub").textContent = `“${job.instruction}”` + (job.status !== "failed" && job.note ? ` Left out: ${job.note.split("\n").join("; ")}` : "");
+  $("runSub").textContent = `“${job.instruction}”`;
+  $("leftOut").replaceChildren(...(job.status !== "failed" && job.note ? job.note.split("\n").map((line) => el("li", {}, line)) : []));
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
   const rows = items.map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
     const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : job.status === "stopped" ? "Not written" : "Queued") : i.note;
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
+    const key = `${job.id}:${i.seq}:${i.status}`;
+    // A stamp lands once, when the row first finishes, not on every redraw.
+    const fresh = i.status !== "todo" && !stamped.has(key) ? " fresh" : "";
+    if (i.status !== "todo") stamped.add(key);
     return el("li", { className: kind }, el("span", { className: "mark" }), el("span", {}, `${inv.client}, ${inv.id}`),
-      el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: "hint" }, label));
+      el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, label));
   });
   // Insert from the end so earlier positions do not shift.
   if (demo && items.length) for (const c of [...crashes].reverse()) rows.splice(c.done, 0, el("li", { className: "crashed" }, "Crash happened here"));
@@ -195,7 +207,7 @@ function renderRun(down) {
 
 function renderTable() {
   const term = $("search").value.trim().toLowerCase();
-  const rows = state.invoices.filter((i) => (filter === "all" || statusOf(i)[0] === filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
+  const rows = state.invoices.toSorted((a, b) => a.dueDate.localeCompare(b.dueDate)).filter((i) => (filter === "all" || statusOf(i)[0] === filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
   $("tabs").replaceChildren(...Object.entries(FILTERS).map(([key, label]) => {
     const count = state.invoices.filter((i) => key === "all" || statusOf(i)[0] === key).length;
     const b = el("button", { type: "button", onclick: () => { filter = key; renderTable(); } }, `${label} ${count}`);
@@ -203,9 +215,10 @@ function renderTable() {
     return b;
   }));
   $("rows").replaceChildren(...(rows.length ? rows.map((i) => {
-    const [, label, colour] = statusOf(i);
+    const [kind, label, colour] = statusOf(i);
+    const status = kind === "overdue" ? el("span", { className: `late ${ageOf(daysLate(i))}` }, `${plural(daysLate(i), "day")} late`) : pill(label, colour);
     return el("tr", { onclick: () => show(i.id) }, el("td", {}, el("button", { type: "button" }, el("strong", {}, i.client))),
-      el("td", {}, i.id), el("td", {}, date(i.dueDate)), el("td", { className: "num" }, rupees(i.outstandingPaise)), el("td", {}, pill(label, colour)));
+      el("td", {}, i.id), el("td", {}, date(i.dueDate)), el("td", { className: "num" }, rupees(i.outstandingPaise)), el("td", {}, status));
   }) : [el("tr", {}, el("td", { colSpan: 5, className: "hint" }, "No invoices match. Clear the search or choose another tab."))]));
 }
 
@@ -252,6 +265,16 @@ function render() {
   $("total").textContent = `${rupees(overdue.reduce((sum, i) => sum + i.outstandingPaise, 0))} overdue`;
   $("totalSub").textContent = (overdue.length ? `Across ${plural(overdue.length, "invoice")}, the oldest due on ${date(overdue.map((i) => i.dueDate).sort()[0])}.` : "Nothing is overdue. Import invoices to get started.")
     + (disputed ? ` Another ${rupees(disputed)} is in dispute.` : "");
+  $("ages").replaceChildren(...AGES.flatMap(([age, label, instruction]) => {
+    const group = overdue.filter((i) => ageOf(daysLate(i)) === age);
+    if (!group.length) return [];
+    const sum = group.reduce((total, i) => total + i.outstandingPaise, 0);
+    const button = el("button", { type: "button", className: age, title: "Use this as your instruction",
+      onclick: () => { $("instruction").value = instruction; $("instruction").focus(); } },
+      el("b", {}, rupees(sum)), el("span", {}, label), el("span", {}, group.map((i) => i.client).join(", ")));
+    button.style.flexGrow = sum;
+    return [button];
+  }));
   $("collected").textContent = rupees(state.invoices.reduce((sum, i) => sum + i.payments.reduce((n, p) => n + p.paise, 0), 0));
   $("sent").textContent = state.committedMessages;
   $("blocked").textContent = state.duplicateAttemptsBlocked;

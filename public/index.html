@@ -9,14 +9,22 @@
 </head>
 <body class="loading">
 <div id="auth" hidden>
+  <div class="cover">
+    <h2>You did the work. Now get paid without the awkward part.</h2>
+    <p>Say who to remind. Every message is written from your own records, and nobody who says they have paid gets chased again until you check.</p>
+    <article class="receipt">
+      <p>Hi Kapoor, a friendly reminder that ₹1,20,000 is outstanding on invoice INV-102, due 5 October 2026.</p>
+      <span class="stamp">Written</span>
+      <small>An example message</small>
+    </article>
+  </div>
   <form class="card" id="authForm">
     <p class="brand">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z"/><path stroke="#fff" stroke-width="1.8" d="M8 7h8M8 11h8M8 15h5"/></svg>
       Receipts
     </p>
     <h1 id="authTitle">Sign in</h1>
-    <p class="hint">Follow up on unpaid invoices, with proof behind every message.</p>
-    <label data-signup>Business name<input name="business" autocomplete="organization" maxlength="80"></label>
+        <label data-signup>Business name<input name="business" autocomplete="organization" maxlength="80"></label>
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
     <label data-recover hidden>Recovery code<input name="recovery" autocomplete="off"></label>
     <label><span id="passwordLabel">Password</span><input name="password" type="password" required autocomplete="current-password"></label>
@@ -53,6 +61,7 @@
     <header class="page">
       <h1 id="total">₹0 overdue</h1>
       <p class="lede" id="totalSub"></p>
+      <div class="ages" id="ages"></div>
     </header>
 
     <article class="card welcome" id="welcome" hidden>
@@ -77,6 +86,7 @@
     <article class="card" id="run" hidden>
       <h2 id="runTitle"></h2>
       <p class="hint" id="runSub"></p>
+      <ul class="left-out" id="leftOut"></ul>
       <div class="actions start run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
       <ol class="track" id="track"></ol>
     </article>
@@ -137,15 +147,17 @@
   <div class="amount"><b id="dAmount"></b><span id="dStatus"></span></div>
   <div id="dActions"></div>
 
-  <h3>Client contact</h3>
-  <form class="grid" data-post="/contact" data-toast="Contact saved" data-keep id="contactForm">
+  <h3>History</h3>
+  <div id="history"></div>
+  <details class="fold"><summary>Log a client reply</summary>
+  <form class="row" data-post="/reply" data-toast="Reply received">
     <input type="hidden" name="invoiceId" class="current">
-    <label>Email<input name="email" type="email"></label>
-    <label>WhatsApp number<input name="phone" inputmode="tel"></label>
-    <button>Save contact</button>
+    <input name="text" required aria-label="Client reply" placeholder="Paste what the client said">
+    <button>Save reply</button>
   </form>
-
-  <h3>Record a payment</h3>
+  <div class="suggestions" id="replySuggestions" data-demo hidden></div>
+  </details>
+  <details class="fold"><summary>Record a payment</summary>
   <form class="grid" data-post="/payment" data-toast="Payment recorded">
     <input type="hidden" name="invoiceId" class="current">
     <label>Transaction ID<input name="paymentId" required></label>
@@ -153,17 +165,15 @@
     <label>Date paid<input name="paidOn" type="date" required></label>
     <button>Record payment</button>
   </form>
-
-  <h3>Log a client reply</h3>
-  <form class="row" data-post="/reply" data-toast="Reply received">
+  </details>
+  <details class="fold"><summary>Client contact</summary>
+  <form class="grid" data-post="/contact" data-toast="Contact saved" data-keep id="contactForm">
     <input type="hidden" name="invoiceId" class="current">
-    <input name="text" required aria-label="Client reply" placeholder="Paste what the client said">
-    <button>Save reply</button>
+    <label>Email<input name="email" type="email"></label>
+    <label>WhatsApp number<input name="phone" inputmode="tel"></label>
+    <button>Save contact</button>
   </form>
-  <div class="suggestions" id="replySuggestions" data-demo hidden></div>
-
-  <h3>History</h3>
-  <div id="history"></div>
+  </details>
 </dialog>
 
 <dialog id="importDialog" class="modal" aria-labelledby="importTitle">
