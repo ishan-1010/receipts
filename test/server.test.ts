@@ -232,3 +232,27 @@ test("an owner can add a teammate over the web and the teammate sees the same le
   assert.equal(seen.invoices.length, 4);
   assert.equal(seen.business.role, "member");
 });
+
+test("a teammate cannot decide a dispute or final notice, or change where clients pay", async () => {
+  const { dir, db } = await seeded();
+  const boss = await start(dir);
+  const mate = { email: "helper@example.com", password: "temporary pass 1" };
+  await boss.post("/team/add", mate);
+  const s = await start(dir, 0, {}, mate as typeof owner);
+  for (const [n, kind] of [[1, "dispute"], [2, "final_notice"], [3, "discount"]] as const)
+    d.queueOwner(db, { sourceId: `q${n}`, invoiceId: `INV-${n}`, kind, reason: "x" });
+  const [dispute, notice, discount] = d.listQueue(db);
+  for (const q of [dispute!, notice!]) for (const approved of [true, false])
+    assert.match((await s.post("/approve", { id: q.id, approved })).error, /only the owner/);
+  assert.match((await s.post("/settings", { language: "en", upi: "mate@bank" })).error, /only the owner/);
+  d.markDisputed(db, "INV-4");
+  assert.match((await s.post("/resolve", { invoiceId: "INV-4" })).error, /only the owner/);
+  assert.equal(d.getInvoice(db, "INV-1")!.status, "open");
+  assert.equal(d.getInvoice(db, "INV-4")!.status, "disputed");
+  assert.equal(d.settings(db).upi, "");
+  assert.equal(d.sentFor(db, "INV-2").length, 0);
+  assert.ok(d.listQueue(db).every((q) => q.state === "pending"));
+  // Everyday work stays open to a teammate, and the owner can still decide.
+  assert.equal((await s.post("/approve", { id: discount!.id, approved: false })).state, "dismissed");
+  assert.equal((await boss.post("/approve", { id: dispute!.id, approved: true })).state, "fulfilled");
+});

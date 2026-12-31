@@ -13,6 +13,7 @@ import { approveJob, blockedReason, createJob, facts, initJobs, listItems, listJ
 import * as mail from "./mail.ts";
 import { render } from "./render.ts";
 import { seed } from "./seed.ts";
+import { startTracing } from "./tracing.ts";
 
 // The only files served. Anything else is not found.
 const FILES: Record<string, [string, string]> = {
@@ -64,9 +65,15 @@ const invoiceId = (db: d.Db, value: unknown) => {
   return String(value);
 };
 
-function approve(db: d.Db, id: number, approved: boolean) {
+/** Teammates do the daily work; these decisions stay with the owner. */
+function ownerOnly(user: auth.User, what: string) {
+  if (user.role !== "owner") throw new Error(`only the owner can ${what}`);
+}
+
+function approve(db: d.Db, id: number, approved: boolean, user: auth.User) {
   const item = d.listQueue(db).find((q) => q.id === id);
   if (!item) throw new Error("unknown queue item");
+  if (item.kind === "dispute" || item.kind === "final_notice") ownerOnly(user, "decide a dispute or a final notice");
   if (approved && item.kind === "mark_paid") throw new Error("record a payment instead; an approval cannot mark an invoice paid");
   if (approved && item.kind === "final_notice" && item.state === "pending") {
     const held = blockedReason(db, d.getInvoice(db, item.invoiceId)!, today());
@@ -103,6 +110,8 @@ export async function startServer(port: number, opts: Options = {}) {
   const demo = opts.demo ?? (!exposed && process.env.ALLOW_DEMO !== "0");
   const headers = { ...SECURITY, ...(secure && { "strict-transport-security": "max-age=31536000" }) };
 
+  // The bill photo is read in this process, not the worker, so it needs its own tracer.
+  await startTracing();
   const accounts = auth.openAccounts(dataDir);
   const ledgers = new Map<string, d.Db>();
   const ledger = (businessId: string) => {
@@ -161,6 +170,7 @@ export async function startServer(port: number, opts: Options = {}) {
       return { state: "writing" };
     },
     "/settings": (db, b, user) => {
+      ownerOnly(user, "change the message settings");
       d.saveSettings(db, { language: String(b.language ?? "en"), upi: String(b.upi ?? ""), payee: user.businessName });
       return { state: "saved" };
     },
@@ -177,8 +187,9 @@ export async function startServer(port: number, opts: Options = {}) {
       modelCalls(user.businessId);
       return { state: d.receiveReply(db, { id: String(b.id || randomUUID()), invoiceId: id, text: reply }) };
     },
-    "/approve": (db, b) => approve(db, Number(b.id), b.approved === true),
-    "/resolve": (db, b) => {
+    "/approve": (db, b, user) => approve(db, Number(b.id), b.approved === true, user),
+    "/resolve": (db, b, user) => {
+      ownerOnly(user, "resolve a dispute");
       d.resolveDispute(db, invoiceId(db, b.invoiceId));
       return { state: "resolved" };
     },

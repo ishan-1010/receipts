@@ -52,7 +52,7 @@ Create your account (the first one needs no invite code), then add invoices or l
 |---|---|
 | The model never writes message text; it picks an approved template | `src/render.ts` |
 | Only a recorded payment marks an invoice paid | `src/db.ts` |
-| Only the owner marks a dispute or releases a final notice | `src/server.ts` |
+| Only the owner marks or resolves a dispute, releases a final notice or changes the UPI ID | `src/server.ts` |
 | Nothing is chased while a reply waits for the owner | `src/jobs.ts` |
 | Every send has a key; a repeat is blocked and counted | `src/db.ts` |
 | One worker at a time per business, even after the server is killed | `src/lock.ts` |
@@ -101,7 +101,7 @@ docker run -p 4321:4321 -v receipts-data:/data --env-file .env receipts
 ## Accounts, control and scope
 
 - Stop a run halfway and continue it later. Messages already written are not written again.
-- An owner can add teammates, and each person can change their password. A recovery code, shown once at sign-up, resets a forgotten one.
+- An owner can add teammates for the daily work (disputes, final notices and message settings stay with the owner), and each person can change their password. A recovery code, shown once at sign-up, resets a forgotten one.
 - Client replies are pasted in; incoming email is not read yet.
 - One server with local SQLite files, suited to a small number of businesses.
 - Instructions, replies and bill photos go to the model provider you configure (reading a photo needs a Gemini key); client addresses and message text go to the email provider.

@@ -114,12 +114,14 @@ function decision(q, inDrawer = false) {
   } }, label);
   const buttons = el("div", { className: "buttons" });
   const name = client(q.invoiceId);
+  const ownersCall = (q.kind === "dispute" || q.kind === "final_notice") && state.business.role !== "owner";
   if (q.kind === "final_notice") buttons.append(button("Send final notice", true, true, [`Send a final notice to ${name}?`, "It goes to the client straight away and cannot be taken back.", "Send final notice"]));
   if (q.kind === "dispute") buttons.append(button("Confirm dispute", true, true, [`Mark ${q.invoiceId} as disputed?`, "Follow-ups stop until you resolve it.", "Confirm dispute"]));
   buttons.append(button("Dismiss", false));
+  if (ownersCall) buttons.replaceChildren();
   if (inDrawer !== true) buttons.append(el("button", { type: "button", className: "ghost", onclick: () => show(q.invoiceId) }, "View invoice"));
   return el("article", { className: "card decision" }, el("h2", {}, `${name} ${KIND[q.kind] ?? q.kind}`),
-    q.kind === "final_notice" ? "" : el("blockquote", {}, q.reason), el("p", { className: "hint" }, HELP[q.kind] ?? ""), buttons);
+    q.kind === "final_notice" ? "" : el("blockquote", {}, q.reason), el("p", { className: "hint" }, ownersCall ? "Only the owner can decide this." : HELP[q.kind] ?? ""), buttons);
 }
 
 // What happened to a message, and how the owner can send it themselves.
@@ -392,7 +394,7 @@ function renderDrawer() {
   $("dAmount").textContent = rupees(inv.outstandingPaise);
   $("dStatus").replaceChildren(pill(label, colour));
   $("about").replaceChildren(about(inv));
-  $("dActions").replaceChildren(...(kind === "disputed" ? [el("button", { type: "button", onclick: () => call("/resolve", { invoiceId: inv.id }, "Dispute resolved") }, "Resolve dispute")] : []),
+  $("dActions").replaceChildren(...(kind === "disputed" && state.business.role === "owner" ? [el("button", { type: "button", onclick: () => call("/resolve", { invoiceId: inv.id }, "Dispute resolved") }, "Resolve dispute")] : []),
     ...waiting().filter((q) => q.invoiceId === inv.id).map((q) => decision(q, true)));
   const events = [
     ...state.messages.filter((m) => billsOf(m).includes(inv.id)).map((m) => [m.sentAt, receipt(m)]),
@@ -450,6 +452,7 @@ function render() {
   const boss = state.business.role === "owner";
   $("signedInAs").textContent = `Signed in as ${state.business.email}, ${boss ? "owner" : "teammate"} of ${state.business.name}.`;
   $("teamForm").hidden = !boss;
+  $("settingsHeading").hidden = $("settingsForm").hidden = !boss;
   $("team").replaceChildren(...state.team.map((m) => el("li", {}, el("span", {}, `${m.email}, ${m.role === "owner" ? "owner" : "teammate"}`),
     boss && m.role === "member" ? el("button", { type: "button", className: "link", onclick: async () => {
       if (await ask(`Remove ${m.email}?`, "They are signed out and cannot sign in again.", "Remove")) await call("/team/remove", { email: m.email }, "Removed");
