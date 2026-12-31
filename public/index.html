@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Receipts</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%232b46b9' d='M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z'/%3E%3Cpath stroke='white' stroke-width='1.8' d='M8 7h8M8 11h8M8 15h5'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%230b57d0' d='M5 2h14v20l-2.3-1.6L14.4 22 12 20.4 9.6 22l-2.3-1.6L5 22z'/%3E%3Cpath stroke='white' stroke-width='1.8' d='M8 7h8M8 11h8M8 15h5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="loading">
@@ -43,10 +43,10 @@
     
   </a>
   <nav>
-    <a href="#home">Home</a>
-    <a href="#invoices">Invoices</a>
-    <a href="#inbox">Needs you <span class="badge" id="badge" hidden></span></a>
-    <a href="#messages">Messages</a>
+    <a href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg>Home</a>
+    <a href="#invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Invoices</a>
+    <a href="#inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg>Needs you <span class="badge" id="badge" hidden></span></a>
+    <a href="#messages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4z"/></svg>Messages</a>
   </nav>
   <div class="system">
     <p class="status down" id="status" role="status" hidden><span class="dot"></span><span id="statusText"></span></p>
@@ -78,6 +78,7 @@
       <label for="instruction">Who should we follow up with?</label>
       <div class="row">
         <input id="instruction" name="text" required autocomplete="off" placeholder="For example, chase everything more than 30 days overdue">
+        <kbd aria-hidden="true">/</kbd>
         <button type="button" id="speak" aria-pressed="false" hidden>Speak</button>
         <button class="primary" id="compose">Write follow-ups</button>
       </div>
@@ -85,13 +86,16 @@
     </form>
 
     <article class="card" id="run" hidden>
-      <h2 id="runTitle"></h2>
+      <div class="run-head">
+        <h2 id="runTitle"></h2>
+        <div class="run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
+      </div>
       <p class="hint" id="runSub"></p>
+      <div class="progress" id="progress" aria-hidden="true"><i id="progressBar"></i></div>
+      <p id="sourced" hidden><span class="tag sure" tabindex="0" data-tip="Code copies every highlighted figure from your invoices. The AI never types one.">Figures from your records</span></p>
       <p class="hint slow" id="slow" hidden>The model is taking a while. Nothing is written until it answers.</p>
-      <p class="key" id="highlighted" hidden><mark>Highlighted</mark> figures are copied from your records by code. The AI never writes them.</p>
-      <ul class="left-out" id="leftOut"></ul>
-      <div class="actions start run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
       <ol class="track" id="track"></ol>
+      <ul class="left-out" id="leftOut"></ul>
     </article>
 
     <div class="stats" data-demo hidden>

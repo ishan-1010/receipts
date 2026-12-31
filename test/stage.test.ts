@@ -6,6 +6,7 @@ import { test } from "node:test";
 import * as auth from "../src/auth.ts";
 import * as d from "../src/db.ts";
 import { prepareStage, STAGE_LOGIN } from "../src/stage.ts";
+import { today } from "../src/agents.ts";
 
 const ledger = async (dir: string) => {
   const accounts = auth.openAccounts(dir);
@@ -22,4 +23,20 @@ test("every rehearsal starts from the same untouched sample ledger", async () =>
   const db = await ledger(dir);
   assert.equal(d.listInvoices(db).length, 8);
   assert.equal(d.outstandingPaise(db, "INV-102"), 120_000_00);
+});
+
+test("the busy ledger looks like a year of trade and can reach nobody", async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "receipts-busy-")), "stage");
+  await prepareStage(dir, "busy");
+  const db = await ledger(dir);
+  const all = d.listInvoices(db);
+  assert.ok(all.length >= 150, `${all.length} invoices`);
+  assert.ok(new Set(all.map((i) => i.client)).size >= 30);
+  assert.ok(all.every((i) => !i.email && !i.phone), "invented clients must have no contact details");
+  assert.ok(all.filter((i) => i.status === "paid").length >= 50);
+  assert.ok(d.listOverdue(db, today()).length >= 40);
+  assert.ok(all.some((i) => i.status === "disputed"));
+  assert.ok(d.listQueue(db).filter((q) => q.state === "pending").length >= 3);
+  assert.ok(d.listOverdue(db, today()).some((i) => i.remindersSent > 0), "some bills were already chased");
+  assert.equal(d.nextReply(db), undefined, "past replies must not be read again");
 });

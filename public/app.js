@@ -185,8 +185,29 @@ function replyTo(invoiceId) {
   box.text.focus();
 }
 
-// One line that separates the model's judgment from what the code guarantees.
-const who = (lead, what, rule) => el("p", { className: "who-did" }, el("span", { className: "ai" }, `${lead} ${what}`), rule ? el("span", { className: "rule" }, rule) : "");
+// Three names and a count, so a long ledger does not flood the screen.
+const few = (names) => names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+
+// Invoices left out for the same reason share one line.
+function reasons(lines) {
+  if (lines.length <= 5) return lines;
+  const by = new Map();
+  for (const line of lines) {
+    const [id, ...rest] = line.split(": ");
+    const why = rest.join(": ").replace(/ \([^)]*\)$/, "");
+    by.set(why, [...(by.get(why) ?? []), id]);
+  }
+  return [...by].map(([why, ids]) => `${few(ids)}: ${why}`);
+}
+
+// A quiet tag that explains itself on hover, keyboard focus or tap.
+function tag(label, tip, kind = "ai") {
+  const node = el("span", { className: `tag ${kind}`, tabIndex: 0 }, label);
+  node.dataset.tip = tip;
+  return node;
+}
+const TONE = { friendly_reminder: "Friendly tone", firm_reminder: "Firm tone", final_notice: "Final notice" };
+const READ = { paid_claim: "Nothing is marked paid on a claim.", promise: "Reminders pause until that date.", dispute: "Only you can mark it disputed.", discount_request: "Only you can agree a discount.", question: "Handed to you to answer.", unclear: "Handed to you to read." };
 
 let staged = null;
 function renderRun(down) {
@@ -215,8 +236,10 @@ function renderRun(down) {
   }
   $("slow").hidden = job.status !== "planning";
   $("runTitle").textContent = title;
+  $("progress").hidden = !items.length || job.status === "done";
+  $("progressBar").style.width = `${items.length ? (done / items.length) * 100 : 0}%`;
   $("runSub").textContent = `“${job.instruction}”`;
-  $("leftOut").replaceChildren(...(job.status !== "failed" && job.note ? job.note.split("\n").map((line) => el("li", {}, line)) : []));
+  $("leftOut").replaceChildren(...(job.status !== "failed" && job.note ? reasons(job.note.split("\n")).map((line) => el("li", {}, line)) : []));
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
   const rows = items.map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
@@ -232,13 +255,23 @@ function renderRun(down) {
     const row = el("li", { className: claimed ? "held" : kind }, el("span", { className: "who" }, `${inv.client}, ${inv.id}`),
       el("strong", {}, rupees(inv.outstandingPaise)),
       el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, claimed ? "Says paid" : label));
-    if (message) row.append(el("div", { className: fresh ? "slip fresh" : "slip" },
-      who("AI chose", `a ${(TEMPLATE[message.receipt.template] ?? message.receipt.template).toLowerCase()}`),
-      sourced(message, inv),
-      reply ? el("p", { className: "theirs" }, `${inv.client} replied: “${reply.text}”`) : "",
-      reply?.status === "done" ? who("AI read it as", (INTENT[reply.intent] ?? reply.intent).toLowerCase(), claimed ? "Code never marks a bill paid on a claim" : "Code decides what happens next") : "",
-      claimed ? el("p", { className: "verdict" }, "Chasing stopped. It waits for you to check the payment.")
-        : el("button", { type: "button", className: "link", onclick: () => replyTo(inv.id) }, `${inv.client} replied`)));
+    if (message) {
+      const template = message.receipt.template;
+      row.querySelector(".who").append(tag(TONE[template] ?? TEMPLATE[template] ?? template, "AI picked this wording from the approved set. It cannot change a figure."));
+      const actions = delivery(message, inv);
+      if (!claimed) actions.querySelector(".hands")?.append(el("button", { type: "button", onclick: () => replyTo(inv.id) }, "Log a reply"));
+      const slip = el("div", { className: fresh ? "slip fresh" : "slip" }, sourced(message, inv),
+        reply ? el("p", { className: "theirs" }, `“${reply.text}”`,
+          reply.status === "done" ? tag(INTENT[reply.intent] ?? reply.intent, `AI read the reply this way. ${READ[reply.intent] ?? ""}`) : tag("Reading", "The AI is reading this reply.")) : "",
+        claimed ? el("p", { className: "verdict" }, "Chasing stopped until you check the payment.") : "", actions);
+      // A short run shows every message; a long one opens them on request.
+      if (items.length <= 5 || reply) row.append(slip);
+      else {
+        const more = el("details", { className: "more", open: open.has(message.key) }, el("summary", {}, "Show message"), slip);
+        more.addEventListener("toggle", () => (more.open ? open.add(message.key) : open.delete(message.key)));
+        row.append(more);
+      }
+    }
     return row;
   });
   // Insert from the end so earlier positions do not shift.
@@ -248,7 +281,7 @@ function renderRun(down) {
 
 function renderTable() {
   const term = $("search").value.trim().toLowerCase();
-  const rows = state.invoices.toSorted((a, b) => a.dueDate.localeCompare(b.dueDate)).filter((i) => (filter === "all" || statusOf(i)[0] === filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
+  const rows = state.invoices.toSorted((a, b) => (statusOf(a)[0] === "paid") - (statusOf(b)[0] === "paid") || a.dueDate.localeCompare(b.dueDate)).filter((i) => (filter === "all" || statusOf(i)[0] === filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
   $("tabs").replaceChildren(...Object.entries(FILTERS).map(([key, label]) => {
     const count = state.invoices.filter((i) => key === "all" || statusOf(i)[0] === key).length;
     const b = el("button", { type: "button", onclick: () => { filter = key; renderTable(); } }, `${label} ${count}`);
@@ -312,7 +345,7 @@ function render() {
     const sum = group.reduce((total, i) => total + i.outstandingPaise, 0);
     const button = el("button", { type: "button", className: age, title: "Use this as your instruction",
       onclick: () => { $("instruction").value = instruction; $("instruction").focus(); } },
-      el("b", {}, rupees(sum)), el("span", {}, label), el("span", {}, group.map((i) => i.client).join(", ")));
+      el("b", {}, rupees(sum)), el("span", {}, label), el("span", {}, few([...new Set(group.map((i) => i.client))])));
     button.style.flexGrow = sum;
     return [button];
   }));
@@ -321,7 +354,7 @@ function render() {
   $("badge").hidden = !queue.length;
   renderRun(down);
   document.querySelector(".split").hidden = state.jobs.length > 0;
-  $("highlighted").hidden = !document.querySelector("#track mark");
+  $("sourced").hidden = !document.querySelector("#track mark");
   $("businessName").textContent = state.business.name;
   const boss = state.business.role === "owner";
   $("signedInAs").textContent = `Signed in as ${state.business.email}, ${boss ? "owner" : "teammate"} of ${state.business.name}.`;
@@ -388,15 +421,17 @@ for (const d of document.querySelectorAll("dialog")) d.addEventListener("close",
 $("crash").onclick = () => call("/kill", {}, "Stopped. Watch it recover.");
 $("search").oninput = () => state && renderTable();
 
-const suggest = (id, input, texts) => $(id).replaceChildren(...texts.map((t) => el("button", { type: "button",
-  onclick: () => { const box = document.querySelector(input); box.value = t; box.focus(); } }, t)));
+const suggest = (id, input, texts) => $(id).replaceChildren(...texts.map((entry) => {
+  const [label, text] = Array.isArray(entry) ? entry : [entry, entry];
+  return el("button", { type: "button", title: text, onclick: () => { const box = document.querySelector(input); box.value = text; box.focus(); } }, label);
+}));
 suggest("suggestions", "#instruction", demo ? [
-  "Chase overdue invoices above ₹50,000. Leave Sharma until Monday.",
-  "Remind everyone more than 30 days overdue, but skip disputes.",
-  "Which client owes the least? Chase just that one.",
+  ["Over 30 days, skip disputes", "Remind everyone more than 30 days overdue, but skip disputes."],
+  ["Big bills, leave Sharma", "Chase overdue invoices above ₹50,000. Leave Sharma until Monday."],
+  ["Smallest bill only", "Which client owes the least? Chase just that one."],
 ] : [
-  "Chase everything more than 30 days overdue",
-  "Chase invoices above ₹50,000",
+  ["More than 30 days late", "Chase everything more than 30 days overdue"],
+  ["Above ₹50,000", "Chase invoices above ₹50,000"],
 ]);
 
 // Speaking only fills the box. The owner reads it and presses the button.
@@ -455,3 +490,10 @@ window.addEventListener("hashchange", route);
 route();
 refresh();
 setInterval(refresh, 400);
+
+// "/" jumps to the instruction box, as in most search-first apps.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "/" || e.metaKey || e.ctrlKey || document.querySelector("dialog[open]") || e.target.closest("input, textarea") || $("view-home").hidden) return;
+  e.preventDefault();
+  $("instruction").focus();
+});

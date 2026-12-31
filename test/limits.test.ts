@@ -51,3 +51,17 @@ test("pausing a client who is not on the books is refused", async () => {
   await planJob(db, job, model(["pause_client", { client: "Sharmaa", until: "2027-01-04" }]));
   assert.equal(d.getInvoice(db, "OLD")!.pausedUntil ?? "", "");
 });
+
+test("one call can decide many invoices, so a long list fits in a few turns", async () => {
+  const db = fresh();
+  const job = jobs.createJob(db, "chase everyone");
+  await planJob(db, job, model(["add_to_plan", { invoiceId: "OLD, NEW", action: "reminder" }]));
+  assert.deepEqual(jobs.listItems(db).map((i) => i.invoiceId), ["OLD", "NEW"]);
+});
+
+test("an overdue invoice the model never decided is reported, not dropped silently", async () => {
+  const db = fresh();
+  const job = jobs.createJob(db, "chase everyone");
+  await planJob(db, job, model(["add_to_plan", { invoiceId: "OLD", action: "reminder" }]));
+  assert.equal(jobs.listJobs(db)[0]!.note, "NEW: the AI did not decide, so it was not chased");
+});
