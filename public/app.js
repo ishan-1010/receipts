@@ -125,6 +125,8 @@ function decision(q, inDrawer = false) {
 // What happened to a message, and how the owner can send it themselves.
 function delivery(m, inv) {
   const d = m.delivery;
+  const owed = billsOf(m).reduce((sum, id) => sum + (state.invoices.find((v) => v.id === id)?.outstandingPaise ?? 0), 0);
+  const changed = owed !== m.receipt.amountPaise;
   let note = "Not delivered yet";
   if (d?.status === "sent") note = `Emailed to ${d.detail}`;
   else if (d?.status === "manual") note = `Opened in ${CHANNEL[d.channel] ?? d.channel}`;
@@ -132,8 +134,9 @@ function delivery(m, inv) {
   else if (d?.status === "failed") note = `Email failed: ${d.detail}`;
   else if (d?.status === "skipped") note = `Not emailed: ${d.detail}`;
   else if (state.emailOn) note = "Emailing";
+  if (changed && d?.status !== "sent") note = owed ? "Part paid since this was written. Write a new message." : "Paid since this was written";
   const hands = el("span", { className: "hands" });
-  if (d?.status !== "sent") {
+  if (d?.status !== "sent" && !changed) {
     const open = (label, channel, href) => el("a", { href, target: "_blank", rel: "noopener", onclick: () => call("/handoff", { key: m.key, channel }) }, label);
     const body = `${m.body}\n\n${state.business.name}`;
     hands.append(open("Send on WhatsApp", "whatsapp", `https://wa.me/${inv.phone}?text=${encodeURIComponent(body)}`));
@@ -234,6 +237,7 @@ function renderRun(down) {
   else if (job.status === "failed") title = job.note.startsWith("planning failed") ? "Planning did not finish, so nothing was sent. Try again." : `Not done: ${job.note}`;
   else if (job.status === "ready") title = `Writing follow-ups, ${done} of ${items.length}`;
   else if (!items.length) title = "No invoice matched, so nothing was sent";
+  else if (!sent && items.every((i) => i.note === "waiting for owner")) title = `Nothing written yet. ${plural(items.length, "final notice")} waiting for your OK in Needs you.`;
   else title = `Done. ${plural(sent, "follow-up")} ${verb}${items.length > bills ? `, ${plural(items.length - bills, "bill")} held for you or skipped` : ""}.`;
   if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
   if (job.status === "review") title = "Check these before I write them";
@@ -256,7 +260,8 @@ function renderRun(down) {
   const covered = new Set(mine.flatMap((m) => billsOf(m).filter((id) => id !== m.invoiceId)));
   const rows = items.filter((i) => !covered.has(i.invoiceId)).map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
-    const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : job.status === "stopped" ? "Not written" : "Queued") : i.note;
+    const settled = i.note === "sent" && state.invoices.find((v) => v.id === i.invoiceId)?.outstandingPaise === 0;
+    const label = settled ? "Paid" : i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : job.status === "stopped" ? "Not written" : "Queued") : i.note;
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
     const key = `${job.id}:${i.seq}:${i.status}`;
     // A stamp lands once, when the row first finishes, not on every redraw.
@@ -264,7 +269,7 @@ function renderRun(down) {
     if (i.status !== "todo") stamped.add(key);
     const message = i.note === "sent" ? mine.findLast((m) => m.invoiceId === i.invoiceId) : null;
     const reply = message ? state.replies.findLast((r) => r.invoiceId === i.invoiceId && r.receivedAt >= message.sentAt) : null;
-    const claimed = waiting().some((q) => q.invoiceId === i.invoiceId && q.kind === "mark_paid");
+    const claimed = !settled && waiting().some((q) => q.invoiceId === i.invoiceId && q.kind === "mark_paid");
     const row = el("li", { className: claimed ? "held" : kind }, el("span", { className: "who" }, el("span", {}, `${inv.client}, ${inv.id}`)),
       el("strong", {}, rupees(inv.outstandingPaise)),
       el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, claimed ? "Says paid" : label));
@@ -309,15 +314,21 @@ function renderReview(job, items) {
   const count = () => {
     const kept = [...groups.values()].filter((bills) => !unticked.has(`${job.id}:${bills[0].client}`));
     const total = kept.flat().reduce((sum, bill) => sum + bill.outstandingPaise, 0);
-    $("runTitle").textContent = `Check before I write: ${plural(kept.length, "message")}, ${rupees(total)}`;
-    $("write").textContent = kept.length ? `${state.emailOn ? "Send" : "Write"} ${plural(kept.length, "message")}` : "Write nothing";
+    // A final notice is not written yet: it goes to Needs you for the owner's OK.
+    const writes = kept.filter((bills) => bills.some((b) => b.action !== "final_notice")).length;
+    const asks = kept.flat().filter((b) => b.action === "final_notice").length;
+    const parts = [writes || !asks ? plural(writes, "message") : "", asks ? `${plural(asks, "final notice")} for your OK` : ""].filter(Boolean);
+    $("runTitle").textContent = `Check before I write: ${parts.join(", ")}, ${rupees(total)}`;
+    $("write").textContent = writes ? `${state.emailOn ? "Send" : "Write"} ${plural(writes, "message")}` : asks ? "Move to Needs you" : "Write nothing";
   };
   $("track").replaceChildren(...[...groups].map(([name, bills]) => {
     const key = `${job.id}:${name}`;
     const box = el("input", { type: "checkbox", checked: !unticked.has(key), onchange: () => { box.checked ? unticked.delete(key) : unticked.add(key); count(); } });
     const oldest = Math.max(...bills.map(daysLate));
     return el("li", {}, el("label", { className: "who" }, box, el("span", {}, `${name}, ${bills.length > 1 ? `${bills.length} bills` : bills[0].id}`),
-      tag(bills.some((b) => b.action === "final_notice") ? "Final notice" : bills.some((b) => b.action === "firm_reminder") ? "Firm tone" : "AI pick", "The AI chose this from your instruction. Untick to leave it out.")),
+      tag(bills.some((b) => b.action === "final_notice") ? "Final notice" : bills.some((b) => b.action === "firm_reminder") ? "Firm tone" : "AI pick", bills.some((b) => b.action === "final_notice")
+        ? "A final notice is written only after you approve it in Needs you. Untick to leave it out."
+        : "The AI chose this from your instruction. Untick to leave it out.")),
       el("strong", {}, rupees(bills.reduce((sum, b) => sum + b.outstandingPaise, 0))), el("span", { className: "hint" }, `${plural(oldest, "day")} late`));
   }));
   count();
@@ -348,8 +359,8 @@ function expected() {
   const due = [...latest].map(([id, date]) => [state.invoices.find((i) => i.id === id), date]).filter(([i]) => i?.outstandingPaise > 0);
   const soon = due.filter(([, d]) => d >= state.today && d <= week).reduce((sum, [i]) => sum + i.outstandingPaise, 0);
   const missed = due.filter(([, d]) => d < state.today).reduce((sum, [i]) => sum + i.outstandingPaise, 0);
-  return [soon ? el("span", { className: "tag sure", tabIndex: 0 }, `${rupees(soon)} promised this week`) : "",
-    missed ? el("span", { className: "tag late" }, `${rupees(missed)} past its promised date`) : ""];
+  return [soon ? tag(`${rupees(soon)} promised this week`, "Money clients said they will pay in the next 7 days. Those bills are not chased until then.", "sure") : "",
+    missed ? tag(`${rupees(missed)} past its promised date`, "Clients promised this money by a date that has passed. Their next reminder is firmer.", "late") : ""];
 }
 
 const inTab = (i, key) => key === "all" || statusOf(i)[0] === key
@@ -431,6 +442,8 @@ function render() {
   $("badge").textContent = queue.length;
   $("badge").hidden = !queue.length;
   renderRun(down);
+  $("kills").textContent = state.kills;
+  $("blocked").textContent = state.duplicateAttemptsBlocked;
   document.querySelector(".split").hidden = state.jobs.length > 0;
   $("sourced").hidden = !document.querySelector("#track mark");
   $("businessName").textContent = state.business.name;
