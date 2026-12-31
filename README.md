@@ -1,8 +1,8 @@
 # Receipts
 
-**A payment follow-up agent that finishes the job after you kill it, and can show what it sent and why.**
+**Payment follow-ups for small businesses that sell on credit.**
 
-Small businesses that sell on credit chase unpaid invoices by hand. Receipts takes an instruction in plain words, writes the follow-ups, reads client replies and asks the owner when it should not decide alone.
+In a small business the owner usually does the chasing, between everything else, and carefully, because the customer who owes money is also next month's order. Receipts does the writing and the record keeping, and leaves the decisions with the owner. You say who to remind, check the list it picked, and it writes the messages from your own records. If a customer says they have paid, it stops and asks you.
 
 ![Three follow-ups with every figure highlighted. One client says they have already paid, so chasing has stopped until the owner checks](docs/images/reply.jpg)
 
