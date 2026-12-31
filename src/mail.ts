@@ -12,7 +12,7 @@ export const mailConfig = (): MailConfig | null =>
     : null;
 
 const HOUR = 3_600_000;
-const CHASES = ["friendly_reminder", "firm_reminder", "final_notice"];
+const CHASES = ["friendly_reminder", "firm_reminder", "final_notice", "statement", "firm_statement"];
 
 function init(db: Db) {
   db.exec(`CREATE TABLE IF NOT EXISTS deliveries (key TEXT PRIMARY KEY, channel TEXT NOT NULL, status TEXT NOT NULL,
@@ -43,15 +43,19 @@ export function handoff(db: Db, key: string, channel: string): void {
 }
 
 /** Why a written message should no longer go out, or "". The ledger may have changed since it was written. */
-function stale(db: Db, inv: d.Invoice, receipt: { template: string; amountPaise: number }): string {
+function stale(db: Db, inv: d.Invoice, receipt: { template: string; amountPaise: number; lines?: { invoice: string; amountPaise: number }[] }): string {
   const chase = CHASES.includes(receipt.template);
   if (!chase && receipt.template !== "reference_request") return "";
-  const left = d.outstandingPaise(db, inv.id);
-  if (left <= 0) return "paid since this was written";
-  if (!chase) return "";
-  if (inv.status !== "open") return `invoice is now ${inv.status}`;
-  if (inv.pausedUntil && inv.pausedUntil >= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })) return "invoice is now paused";
-  return left === receipt.amountPaise ? "" : "balance changed since this was written";
+  for (const line of receipt.lines ?? [{ invoice: inv.id, amountPaise: receipt.amountPaise }]) {
+    const now = d.getInvoice(db, line.invoice)!;
+    const left = d.outstandingPaise(db, now.id);
+    if (left <= 0) return "paid since this was written";
+    if (!chase) continue;
+    if (now.status !== "open") return `invoice is now ${now.status}`;
+    if (now.pausedUntil && now.pausedUntil >= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })) return "invoice is now paused";
+    if (left !== line.amountPaise) return "balance changed since this was written";
+  }
+  return "";
 }
 
 export async function deliver(db: Db, business: Business, cfg: MailConfig, now = Date.now(), fetcher: typeof fetch = fetch): Promise<void> {
@@ -72,7 +76,7 @@ export async function deliver(db: Db, business: Business, cfg: MailConfig, now =
       const res = await fetcher(cfg.url, {
         method: "POST",
         headers: { authorization: `Bearer ${cfg.key}`, "content-type": "application/json", "idempotency-key": `${business.id}/${m.key}` },
-        body: JSON.stringify({ from: cfg.from, to: [inv.email], reply_to: business.email, subject: `${business.name}: invoice ${inv.id}`, text: `${m.body}\n\n${business.name}` }),
+        body: JSON.stringify({ from: cfg.from, to: [inv.email], reply_to: business.email, subject: `${business.name}: ${JSON.parse(m.receipt).lines ? "your open invoices" : `invoice ${inv.id}`}`, text: `${m.body}\n\n${business.name}` }),
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) {

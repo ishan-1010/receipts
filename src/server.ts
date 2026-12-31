@@ -6,9 +6,10 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { today } from "./agents.ts";
 import * as auth from "./auth.ts";
+import { readBill } from "./bill.ts";
 import { importCsv, toPaise } from "./csv.ts";
 import * as d from "./db.ts";
-import { blockedReason, createJob, facts, initJobs, listItems, listJobs, resumeJob, stopJob } from "./jobs.ts";
+import { approveJob, blockedReason, createJob, facts, initJobs, listItems, listJobs, resumeJob, stopJob, style } from "./jobs.ts";
 import * as mail from "./mail.ts";
 import { render } from "./render.ts";
 import { seed } from "./seed.ts";
@@ -80,7 +81,7 @@ function approve(db: d.Db, id: number, approved: boolean) {
     if (note) return { state, note: `not sent: ${note}` };
     const [, jobId, seq] = item.sourceId.split(":");
     const round = listItems(db).find((i) => i.jobId === jobId && i.seq === Number(seq))!.round;
-    const m = render("final_notice", facts(db, inv));
+    const m = render("final_notice", facts(db, inv), style(db));
     d.send(db, { key: `${inv.id}:final_notice:${round}`, invoiceId: inv.id, body: m.body, receipt: { ...m.receipt, approvedQueueItem: id } });
   }
   d.fulfil(db, id);
@@ -136,7 +137,7 @@ export async function startServer(port: number, opts: Options = {}) {
     return {
       business: { name: user.businessName, email: user.email, role: user.role }, team: auth.members(accounts, user.businessId), emailOn: !!mail.mailConfig(), demoAllowed: demo,
       invoices: d.listInvoices(db).map((i) => ({ ...i, outstandingPaise: d.outstandingPaise(db, i.id), payments: payments.filter((p) => p.invoiceId === i.id) })),
-      messages, queue: d.listQueue(db), items: listItems(db), jobs: listJobs(db),
+      messages, queue: d.listQueue(db), items: listItems(db), jobs: listJobs(db), settings: d.settings(db), promises: d.promises(db),
       replies: all(db, "SELECT * FROM replies ORDER BY receivedAt"),
       workerPid: worker.pid, lockPid: all(db, "SELECT pid FROM holder")[0]?.pid ?? null, kills: kills.length, killLog: kills,
       today: today(),
@@ -148,12 +149,25 @@ export async function startServer(port: number, opts: Options = {}) {
   const modelCalls = limiter(Number(process.env.MODEL_CALLS_PER_HOUR || 60));
   const signups = limiter(10);
 
-  type Handler = (db: d.Db, b: any, user: auth.User) => object;
+  type Handler = (db: d.Db, b: any, user: auth.User) => object | Promise<object>;
   const post: Record<string, Handler> = {
     "/instruct": (db, b, user) => {
       const instruction = text(b.text, "instruction", 1000);
       modelCalls(user.businessId);
-      return { jobId: createJob(db, instruction) };
+      return { jobId: createJob(db, instruction, b.review === true) };
+    },
+    "/write": (db, b) => {
+      approveJob(db, String(b.jobId), Array.isArray(b.leaveOut) ? b.leaveOut.map(String) : []);
+      return { state: "writing" };
+    },
+    "/settings": (db, b, user) => {
+      d.saveSettings(db, { language: String(b.language ?? "en"), upi: String(b.upi ?? ""), payee: user.businessName });
+      return { state: "saved" };
+    },
+    // Only proposes values; the owner adds the invoice themselves.
+    "/read-bill": async (_db, b, user) => {
+      modelCalls(user.businessId);
+      return { bill: await readBill(String(b.image ?? "")) };
     },
     "/stop": (db) => (stopJob(db), { state: "stopped" }),
     "/resume": (db) => (resumeJob(db), { state: "resumed" }),
@@ -254,7 +268,7 @@ export async function startServer(port: number, opts: Options = {}) {
     }
     const handler = Object.hasOwn(post, path) ? post[path] : undefined;
     if (!handler) return void reply(404, { error: "not found" });
-    reply(200, handler(db, await body(req), user));
+    reply(200, await handler(db, await body(req), user));
   }
 
   const server = createServer((req, res) => {

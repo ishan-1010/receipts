@@ -96,18 +96,26 @@ export async function handleReply(db: d.Db, reply: d.Reply, deps?: Deps): Promis
   if (!inv) throw new Error(`unknown invoice ${reply.invoiceId}`);
   const left = d.outstandingPaise(db, inv.id);
   const say = (template: TemplateId) => {
-    const m = render(template, { client: inv.client, amountPaise: left, invoice: inv.id, dueDate: inv.dueDate });
+    const s = d.settings(db);
+    const m = render(template, { client: inv.client, amountPaise: left, invoice: inv.id, dueDate: inv.dueDate }, { lang: s.language });
     const key = `${inv.id}:reply:${reply.id}`;
     mark("outbox.send", { key, result: d.send(db, { key, invoiceId: inv.id, ...m }), "output.value": m.body });
     checkpoint("reply_sent");
   };
   const queue = (kind: d.QueueKind) => d.queueOwner(db, { sourceId: reply.id, invoiceId: inv.id, kind, reason: reply.text });
+  // A reply to a combined message may be about any bill in it.
+  const last = d.sentFor(db, inv.id).map((m) => JSON.parse(m.receipt)).findLast((r) => r.lines);
+  const others: string[] = (last?.lines ?? []).map((l: { invoice: string }) => l.invoice).filter((id: string) => id !== inv.id && d.outstandingPaise(db, id) > 0);
 
   if (intent === "paid_claim") {
-    if (left > 0) { queue("mark_paid"); say("reference_request"); }
+    if (left > 0) {
+      queue("mark_paid");
+      for (const id of others) d.queueOwner(db, { sourceId: `${reply.id}:${id}`, invoiceId: id, kind: "mark_paid", reason: reply.text });
+      say("reference_request");
+    }
   } else if (intent === "promise") {
     const days = (Date.parse(decision.promisedDate) - Date.parse(today(deps))) / 86_400_000;
-    if (d.isDate(decision.promisedDate) && days > 0 && days <= 90) { d.pauseInvoice(db, inv.id, decision.promisedDate); say("promise_ack"); }
+    if (d.isDate(decision.promisedDate) && days > 0 && days <= 90) { for (const id of [inv.id, ...others]) d.pauseInvoice(db, id, decision.promisedDate); say("promise_ack"); }
     else queue("unclear");
   } else if (intent === "dispute") {
     queue("dispute"); say("passed_to_owner"); // only the owner may mark it disputed

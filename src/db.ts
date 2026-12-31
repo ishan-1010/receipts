@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS replies (id TEXT PRIMARY KEY, invoiceId TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS decisions (replyId TEXT PRIMARY KEY, intent TEXT NOT NULL, promisedDate TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS queue (id INTEGER PRIMARY KEY, sourceId TEXT UNIQUE NOT NULL, invoiceId TEXT NOT NULL,
   kind TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending');
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 export function openDb(path: string): Db {
@@ -134,7 +135,7 @@ export function decideReply(db: Db, replyId: string, d?: { intent: string; promi
 
 export function listOverdue(db: Db, today: string): Overdue[] {
   return rows<Invoice & { remindersSent: number }>(db,
-    `SELECT i.*, (SELECT COUNT(*) FROM outbox o WHERE o.invoiceId = i.id
+    `SELECT i.*, (SELECT COUNT(*) FROM outbox o WHERE (o.invoiceId = i.id OR instr(o.receipt, '"invoice":' || json_quote(i.id)) > 0)
        AND (o.key LIKE '%:reminder:%' OR o.key LIKE '%:firm_reminder:%')) AS remindersSent
      FROM invoices i WHERE status = 'open' AND dueDate < ? AND (pausedUntil IS NULL OR pausedUntil < ?) ORDER BY dueDate, id`,
     today, today,
@@ -155,7 +156,9 @@ export function send(db: Db, m: { key: string; invoiceId: string; body: string; 
 export const blockedAttempts = (db: Db): number => rows<{ n: number }>(db, "SELECT COUNT(*) AS n FROM blocked")[0]!.n;
 export const sentFor = (db: Db, invoiceId: string) =>
   rows<{ key: string; body: string; receipt: string; sentAt: string }>(db,
-    "SELECT key, body, receipt, sentAt FROM outbox WHERE invoiceId = ? ORDER BY sentAt, key", invoiceId);
+    // A combined message is stored under one invoice and lists the others it covers.
+    "SELECT key, body, receipt, sentAt FROM outbox WHERE invoiceId = ? OR instr(receipt, ?) > 0 ORDER BY sentAt, key",
+    invoiceId, `"invoice":${JSON.stringify(invoiceId)}`);
 
 export function receiveReply(db: Db, r: Reply): "received" | "duplicate" {
   const { changes } = db.prepare("INSERT OR IGNORE INTO replies (id, invoiceId, text, receivedAt) VALUES (?, ?, ?, ?)")
@@ -185,3 +188,23 @@ export function decide(db: Db, id: number, d: "approved" | "dismissed"): QueueSt
 export const fulfil = (db: Db, id: number): void => {
   db.prepare("UPDATE queue SET state = 'fulfilled' WHERE id = ? AND state = 'approved'").run(id);
 };
+
+export type Settings = { language: string; upi: string; payee: string };
+export function settings(db: Db): Settings {
+  const saved = Object.fromEntries(rows<{ name: string; value: string }>(db, "SELECT * FROM settings").map((r) => [r.name, r.value]));
+  return { language: saved.language ?? "en", upi: saved.upi ?? "", payee: saved.payee ?? "" };
+}
+export function saveSettings(db: Db, s: Settings): void {
+  if (!["en", "hinglish", "hi"].includes(s.language)) throw new Error("unknown language");
+  const upi = s.upi.trim();
+  if (upi && !/^[\w.-]{2,}@[a-z][a-z0-9.-]{1,}$/i.test(upi)) throw new Error("that UPI ID does not look right, for example name@bank");
+  for (const [name, value] of Object.entries({ ...s, upi })) db.prepare("INSERT OR REPLACE INTO settings VALUES (?, ?)").run(name, value);
+}
+
+/** Dates clients have promised to pay by, newest reply last. */
+export const promises = (db: Db) => rows<{ invoiceId: string; client: string; promisedDate: string }>(db,
+  `SELECT r.invoiceId, i.client, d.promisedDate FROM decisions d JOIN replies r ON r.id = d.replyId JOIN invoices i ON i.id = r.invoiceId
+   WHERE d.intent = 'promise' AND d.promisedDate <> '' ORDER BY r.receivedAt`);
+/** True when this client gave a date that has passed and that bill is still unpaid. */
+export const brokenPromise = (db: Db, client: string, day: string): boolean =>
+  promises(db).some((p) => p.client.toLowerCase() === client.toLowerCase() && p.promisedDate < day && outstandingPaise(db, p.invoiceId) > 0);
