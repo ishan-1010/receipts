@@ -14,6 +14,11 @@ Built by Ishan Katoch on [Omega](https://www.npmjs.com/package/@future-agi/omega
 - **The model cannot invent an amount.** It picks an approved template; the ledger fills in the figures, dates and invoice numbers.
 - **The code has the last word.** Every invoice the model picks is checked against the money rules, and the app says what it left out and why.
 - **A client saying "already paid" closes nothing.** Chasing stops and the owner decides.
+- **You check before it writes.** The picks are listed with what was left out and why; untick any of them.
+- **One client, one message.** Several late bills go together, each listed, with the total.
+- **It speaks the way you do.** English, Hinglish or Hindi templates, with your UPI ID and a payment link. Hindi wording has not yet been checked by a second Hindi speaker.
+- **A paper bill fills the form.** A photo proposes the fields; nothing is saved until you check them.
+- **It remembers.** Each client's usual delay and missed promises are shown, a missed promise makes the next reminder firm, and Home totals what was promised for this week.
 
 ## Run it
 
@@ -74,7 +79,7 @@ Delivery is at least once with an idempotency key, so a provider that honors the
 
 The cases and the prompt have the same author, and the current prompt was written after seeing the failures on the first two sets, so only the last row is unseen. Stricter reading costs some ordinary replies: a few plain payment claims and discount requests now go to the owner.
 
-**Grounding.** Future AGI's `Faithfulness` metric on all 6 templates for 5 sample invoices: no claim rated contradicted, mean score 0.60. Sentences such as "Please confirm a payment date" are rated neutral because they state no fact the records could prove. A separate exact check found no amount, date or invoice number in any message that is missing from the records.
+**Grounding.** Future AGI's `Faithfulness` metric on all 6 templates for 5 sample invoices: no claim rated contradicted, mean score 0.60. The combined, Hinglish and Hindi templates are newer and are not scored. Sentences such as "Please confirm a payment date" are rated neutral because they state no fact the records could prove. A separate exact check found no amount, date or invoice number in any message that is missing from the records.
 
 ```bash
 python3.12 -m venv .venv && ./.venv/bin/pip install -r evals/requirements.txt
@@ -99,5 +104,5 @@ docker run -p 4321:4321 -v receipts-data:/data --env-file .env receipts
 - An owner can add teammates, and each person can change their password. A recovery code, shown once at sign-up, resets a forgotten one.
 - Client replies are pasted in; incoming email is not read yet.
 - One server with local SQLite files, suited to a small number of businesses.
-- Instructions and replies go to the model provider you configure; client addresses and message text go to the email provider.
+- Instructions, replies and bill photos go to the model provider you configure (reading a photo needs a Gemini key); client addresses and message text go to the email provider.
 - Optional tracing: set `FI_API_KEY` and `FI_SECRET_KEY`. Each agent run appears in Future AGI as its own trace (projects `Planner` and `Collector`), with outbox events under `receipts`.
