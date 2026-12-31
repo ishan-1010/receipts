@@ -61,6 +61,7 @@
     <header class="page">
       <h1 id="total">₹0 overdue</h1>
       <p class="lede" id="totalSub"></p>
+      <p class="expected" id="expected"></p>
       <div class="ages" id="ages"></div>
     </header>
 
@@ -88,7 +89,7 @@
     <article class="card" id="run" hidden>
       <div class="run-head">
         <h2 id="runTitle"></h2>
-        <div class="run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
+        <div class="run-actions"><button type="button" class="ghost" id="discard" hidden>Discard</button><button type="button" class="primary" id="write" hidden></button><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
       </div>
       <p class="hint" id="runSub"></p>
       <div class="progress" id="progress" aria-hidden="true"><i id="progressBar"></i></div>
@@ -150,6 +151,7 @@
   </div>
   <div class="amount"><b id="dAmount"></b><span id="dStatus"></span></div>
   <div id="dActions"></div>
+  <div id="about"></div>
 
   <h3>History</h3>
   <div id="history"></div>
@@ -192,6 +194,8 @@
 
 <dialog id="invoiceDialog" class="modal" aria-labelledby="invoiceTitle">
   <h2 id="invoiceTitle">Add invoice</h2>
+  <label class="photo">Fill from a photo of the bill<input type="file" id="billPhoto" accept="image/jpeg,image/png,image/webp"></label>
+  <p class="hint" id="billNote">The photo is sent to the AI model to read it.</p>
   <form data-post="/invoice" data-toast="Invoice added">
     <div class="grid">
       <label>Invoice number<input name="id" required maxlength="40"></label>
@@ -208,6 +212,12 @@
 <dialog id="accountDialog" class="modal" aria-labelledby="accountTitle">
   <h2 id="accountTitle">Account and team</h2>
   <p class="hint" id="signedInAs"></p>
+  <h3>Messages</h3>
+  <form class="grid" data-post="/settings" data-toast="Saved" data-keep id="settingsForm">
+    <label>Language<select name="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option></select></label>
+    <label>Your UPI ID (optional)<input name="upi" autocomplete="off" placeholder="name@bank"></label>
+    <button>Save</button>
+  </form>
   <h3>Change your password</h3>
   <form class="grid" data-post="/password" data-toast="Password changed">
     <label>Current password<input name="current" type="password" required autocomplete="current-password"></label>

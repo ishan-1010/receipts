@@ -108,3 +108,16 @@ test("a bill photo only proposes fields, and bad values are dropped", async () =
   await assert.rejects(readBill("data:text/html;base64,AA==", "key", reply({})), /photo/);
   await assert.rejects(readBill(image, "", reply({})), /Gemini key/);
 });
+
+test("a first reminder asks the model nothing, so a long run does not burn the quota", async () => {
+  const { db, journal } = fresh();
+  const asked: string[] = [];
+  const counting = { today, providerFromModel: () => toolModel((input) => { asked.push(input); return [{ name: "choose_template", arguments: { template: "firm_reminder" } }]; }) };
+  const job = jobs.createJob(db, "chase");
+  jobs.addItem(db, job, "B-1", "reminder");
+  jobs.markReady(db, job);
+  await jobs.tick(db, journal, counting);
+  assert.equal(asked.length, 0);
+  assert.equal(JSON.parse(sent(db)[0].receipt).why, "first");
+  assert.equal(JSON.parse(sent(db)[0].receipt).template, "friendly_reminder");
+});

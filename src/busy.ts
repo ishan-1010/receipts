@@ -1,5 +1,5 @@
 import { today } from "./agents.ts";
-import { addInvoice, addPayment, markDisputed, outstandingPaise, queueOwner, type Db } from "./db.ts";
+import { addInvoice, addPayment, decideReply, markDisputed, outstandingPaise, queueOwner, type Db } from "./db.ts";
 import { render, type TemplateId } from "./render.ts";
 
 /** A year of invented trade for a tailoring business. No real people or businesses, and no contact details. */
@@ -60,7 +60,11 @@ export function seedBusy(db: Db): void {
   waiting(7, "Can you do 10% less if we clear it today?", "discount_request", "discount");
   waiting(10, "Speak to our accountant", "unclear", "unclear");
   const promise = reply(13, "Will pay on Friday next week", "promise");
-  db.prepare("UPDATE invoices SET pausedUntil = ? WHERE id = ?").run(on(9), promise.id);
+  db.prepare("UPDATE invoices SET pausedUntil = ? WHERE id = ?").run(on(4), promise.id);
+  decideReply(db, "past-13", { intent: "promise", promisedDate: on(4) });
+  // One promise that has already passed, so its next reminder is firm.
+  reply(22, "Will clear it by month end", "promise");
+  decideReply(db, "past-22", { intent: "promise", promisedDate: on(-6) });
   markDisputed(db, replied[16]!.id);
   markDisputed(db, replied[19]!.id);
 }

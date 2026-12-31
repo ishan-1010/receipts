@@ -104,8 +104,11 @@ async function write(db: d.Db, item: Item, inv: d.Invoice, deps: Deps): Promise<
   const group = together(db, item, inv, day);
   const passed = d.brokenPromise(db, inv.client, day);
   const firm = passed || listItems(db).some((i) => i.jobId === item.jobId && i.action === "firm_reminder" && group.some((g) => g.id === i.invoiceId));
-  const tone = firm ? "firm_reminder" : await chooseTone(inv, d.sentFor(db, inv.id), deps);
-  const why = passed ? { why: "promise_passed" } : {};
+  const history = d.sentFor(db, inv.id);
+  // With no earlier message there is nothing to weigh, so no model call is spent.
+  const first = !firm && !history.length;
+  const tone = firm ? "firm_reminder" : first ? "friendly_reminder" : await chooseTone(inv, history, deps);
+  const why = passed ? { why: "promise_passed" } : first ? { why: "first" } : {};
   if (group.length === 1) {
     const m = render(tone, facts(db, inv), style(db));
     return { body: m.body, receipt: { ...m.receipt, ...why } };

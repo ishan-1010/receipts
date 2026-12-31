@@ -287,3 +287,19 @@ button.primary { box-shadow:0 6px 16px -8px #0b57d0b3; }
 kbd { font:500 12px var(--font); color:var(--soft); border:1px solid var(--strong); border-radius:6px; padding:1px 8px; }
 @media (max-width:760px) { kbd { display:none; } }
 @media (prefers-reduced-transparency:reduce) { aside, .card, .stats, .composer .row, .ages button, #authForm, .drawer, .modal, #toast { -webkit-backdrop-filter:none; backdrop-filter:none; background-color:#fff; } #toast { background:#303030; } }
+
+/* Review, client facts, settings, photo */
+select { width:100%; font:inherit; border:1px solid var(--strong); border-radius:8px; padding:9px 12px; background:var(--bg); }
+.track label.who { cursor:pointer; }
+.track label.who input { width:18px; height:18px; accent-color:var(--blue); }
+.expected { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.expected:empty { display:none; }
+.tag.late { background:var(--red-tint); color:var(--red); cursor:default; }
+.about { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 18px; margin:14px 0 0; padding:12px 16px; background:#ffffffa6; border:1px solid var(--line); border-radius:12px; font-size:13px; }
+.about dt { color:var(--soft); }
+.about dd { margin:0; display:flex; gap:10px; flex-wrap:wrap; }
+.about dd span { display:flex; gap:10px; flex-wrap:wrap; }
+.photo { display:flex; flex-direction:column; gap:6px; margin-top:12px; font-weight:500; }
+.photo + .hint { margin-bottom:14px; }
+.message { white-space:pre-line; overflow-wrap:anywhere; }
+.modal { max-height:90dvh; overflow-y:auto; }

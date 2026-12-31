@@ -11,7 +11,7 @@ const empty = (text) => el("p", { className: "empty" }, text);
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 const CHANNEL = { whatsapp: "WhatsApp", mailto: "your email app" };
-const TEMPLATE = { friendly_reminder: "Friendly reminder", firm_reminder: "Firm reminder", final_notice: "Final notice", reference_request: "Payment reference asked", promise_ack: "Promise noted", passed_to_owner: "Handed to you" };
+const TEMPLATE = { friendly_reminder: "Friendly reminder", firm_reminder: "Firm reminder", final_notice: "Final notice", reference_request: "Payment reference asked", promise_ack: "Promise noted", passed_to_owner: "Handed to you", statement: "Friendly reminder, several bills", firm_statement: "Firm reminder, several bills" };
 const KIND = { mark_paid: "says they have paid", dispute: "disputes this bill", discount: "asks for a discount", unclear: "sent a reply you should read", final_notice: "is ready for a final notice" };
 const HELP = {
   mark_paid: "Record the payment on the invoice once it reaches you, then dismiss this.",
@@ -144,12 +144,15 @@ function delivery(m, inv) {
   return el("div", { className: "delivery" }, el("span", { className: "hint" }, note), hands);
 }
 
-const longDate = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+const longDate = (d, lang) => new Date(d + "T00:00:00").toLocaleDateString(lang === "hi" ? "hi-IN" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
 
 // Marks every figure in a message with the record it was copied from.
 function sourced(m, inv) {
   const r = m.receipt;
-  const facts = [[rupees(r.amountPaise), `Owed on ${inv.id}`], [longDate(r.dueDate), "Due date on the bill"], [inv.id, "Invoice number"], [inv.client, "Client name"]];
+  const bills = r.lines ?? [{ invoice: inv.id, amountPaise: r.amountPaise, dueDate: r.dueDate }];
+  const facts = [...(r.lines ? [[rupees(r.amountPaise), `Total of ${r.lines.length} invoices`]] : []),
+    ...bills.flatMap((l) => [[rupees(l.amountPaise), `Owed on ${l.invoice}`], [longDate(l.dueDate, r.lang), `Due date on ${l.invoice}`], [l.invoice, "Invoice number"]]),
+    [inv.client, "Client name"], ...(state.settings.upi ? [[`UPI ID ${state.settings.upi}`, "Your UPI ID"]] : [])];
   let parts = [m.body];
   for (const [text, from] of facts) parts = parts.flatMap((part) => typeof part !== "string" ? [part]
     : part.split(text).flatMap((piece, n) => n ? [el("mark", { tabIndex: 0, textContent: text }), piece] : [piece])
@@ -206,7 +209,10 @@ function tag(label, tip, kind = "ai") {
   node.dataset.tip = tip;
   return node;
 }
-const TONE = { friendly_reminder: "Friendly tone", firm_reminder: "Firm tone", final_notice: "Final notice" };
+const TONE = { friendly_reminder: "Friendly tone", firm_reminder: "Firm tone", final_notice: "Final notice", statement: "Friendly tone", firm_statement: "Firm tone" };
+// Invoice numbers a message is about: several when one client's bills were combined.
+const billsOf = (m) => m.receipt.lines?.map((l) => l.invoice) ?? [m.invoiceId];
+const unticked = new Set();
 const READ = { paid_claim: "Nothing is marked paid on a claim.", promise: "Reminders pause until that date.", dispute: "Only you can mark it disputed.", discount_request: "Only you can agree a discount.", question: "Handed to you to answer.", unclear: "Handed to you to read." };
 
 let staged = null;
@@ -217,7 +223,9 @@ function renderRun(down) {
   const items = state.items.filter((i) => i.jobId === job.id);
   const done = items.filter((i) => i.status !== "todo").length;
   const crashes = state.killLog.filter((k) => k.jobId === job.id);
-  const sent = items.filter((i) => i.note === "sent").length;
+  const bills = items.filter((i) => i.note === "sent").length;
+  // One message can cover several bills, so count the messages themselves.
+  const sent = state.messages.filter((m) => m.receipt.jobId === job.id).length;
   const verb = state.emailOn ? "sent" : "written";
   let title;
   if (down && (job.status === "ready" || job.status === "planning")) title = "Interrupted. Resuming where it stopped.";
@@ -226,9 +234,11 @@ function renderRun(down) {
   else if (job.status === "failed") title = job.note.startsWith("planning failed") ? "Planning did not finish, so nothing was sent. Try again." : `Not done: ${job.note}`;
   else if (job.status === "ready") title = `Writing follow-ups, ${done} of ${items.length}`;
   else if (!items.length) title = "No invoice matched, so nothing was sent";
-  else title = `Done. ${plural(sent, "follow-up")} ${verb}${items.length > sent ? `, ${items.length - sent} held for you or skipped` : ""}.`;
+  else title = `Done. ${plural(sent, "follow-up")} ${verb}${items.length > bills ? `, ${plural(items.length - bills, "bill")} held for you or skipped` : ""}.`;
   if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
+  if (job.status === "review") title = "Check these before I write them";
   $("stop").hidden = !["planning", "ready"].includes(job.status);
+  $("write").hidden = $("discard").hidden = job.status !== "review";
   $("resume").hidden = job.status !== "stopped";
   if (staged !== job.id && ["planning", "ready"].includes(job.status)) {
     staged = job.id;
@@ -236,12 +246,15 @@ function renderRun(down) {
   }
   $("slow").hidden = job.status !== "planning";
   $("runTitle").textContent = title;
-  $("progress").hidden = !items.length || job.status === "done";
+  $("progress").hidden = !items.length || ["done", "review"].includes(job.status);
   $("progressBar").style.width = `${items.length ? (done / items.length) * 100 : 0}%`;
   $("runSub").textContent = `“${job.instruction}”`;
   $("leftOut").replaceChildren(...(job.status !== "failed" && job.note ? reasons(job.note.split("\n")).map((line) => el("li", {}, line)) : []));
   const next = job.status === "ready" ? items.find((i) => i.status === "todo") : null;
-  const rows = items.map((i) => {
+  if (job.status === "review") return renderReview(job, items);
+  const mine = state.messages.filter((m) => m.receipt.jobId === job.id);
+  const covered = new Set(mine.flatMap((m) => billsOf(m).filter((id) => id !== m.invoiceId)));
+  const rows = items.filter((i) => !covered.has(i.invoiceId)).map((i) => {
     const kind = i.note === "sent" ? "sent" : i.status === "done" ? "held" : i.status === "failed" ? "failed" : i === next ? "next" : "";
     const label = i.note === "sent" ? (state.emailOn ? "Sent" : "Written") : i.status === "todo" ? (i === next ? "Writing" : job.status === "stopped" ? "Not written" : "Queued") : i.note;
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
@@ -249,15 +262,22 @@ function renderRun(down) {
     // A stamp lands once, when the row first finishes, not on every redraw.
     const fresh = i.status !== "todo" && !stamped.has(key) ? " fresh" : "";
     if (i.status !== "todo") stamped.add(key);
-    const message = i.note === "sent" ? state.messages.findLast((m) => m.invoiceId === i.invoiceId && m.receipt.jobId === job.id) : null;
+    const message = i.note === "sent" ? mine.findLast((m) => m.invoiceId === i.invoiceId) : null;
     const reply = message ? state.replies.findLast((r) => r.invoiceId === i.invoiceId && r.receivedAt >= message.sentAt) : null;
     const claimed = waiting().some((q) => q.invoiceId === i.invoiceId && q.kind === "mark_paid");
-    const row = el("li", { className: claimed ? "held" : kind }, el("span", { className: "who" }, `${inv.client}, ${inv.id}`),
+    const row = el("li", { className: claimed ? "held" : kind }, el("span", { className: "who" }, el("span", {}, `${inv.client}, ${inv.id}`)),
       el("strong", {}, rupees(inv.outstandingPaise)),
       el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, claimed ? "Says paid" : label));
     if (message) {
       const template = message.receipt.template;
-      row.querySelector(".who").append(tag(TONE[template] ?? TEMPLATE[template] ?? template, "AI picked this wording from the approved set. It cannot change a figure."));
+      if (message.receipt.lines) {
+        row.querySelector(".who").firstChild.textContent = `${inv.client}, ${message.receipt.lines.length} bills`;
+        row.querySelector("strong").textContent = rupees(message.receipt.lines.reduce((sum, l) => sum + (state.invoices.find((v) => v.id === l.invoice)?.outstandingPaise ?? 0), 0));
+      }
+      row.querySelector(".who").append(tag(TONE[template] ?? TEMPLATE[template] ?? template, message.receipt.why === "promise_passed"
+        ? "Firm because the date they promised has passed. The code decided this, not the AI."
+        : message.receipt.why === "first" ? "First reminder, so it is friendly. The AI chose who; the figures come from your records."
+        : "AI picked this wording from the approved set. It cannot change a figure."));
       const actions = delivery(message, inv);
       if (!claimed) actions.querySelector(".hands")?.append(el("button", { type: "button", onclick: () => replyTo(inv.id) }, "Log a reply"));
       const slip = el("div", { className: fresh ? "slip fresh" : "slip" }, sourced(message, inv),
@@ -277,6 +297,58 @@ function renderRun(down) {
   // Insert from the end so earlier positions do not shift.
   if (demo && items.length) for (const c of [...crashes].reverse()) rows.splice(c.done, 0, el("li", { className: "crashed" }, "Crash happened here"));
   $("track").replaceChildren(...rows);
+}
+
+// The AI's picks, one line per client, for the owner to check before anything is written.
+function renderReview(job, items) {
+  const groups = new Map();
+  for (const i of items) {
+    const inv = state.invoices.find((v) => v.id === i.invoiceId);
+    groups.set(inv.client, [...(groups.get(inv.client) ?? []), { ...inv, action: i.action }]);
+  }
+  const count = () => {
+    const n = [...groups.values()].filter((bills) => !unticked.has(`${job.id}:${bills[0].client}`)).length;
+    $("write").textContent = n ? `${state.emailOn ? "Send" : "Write"} ${plural(n, "message")}` : "Write nothing";
+  };
+  $("runTitle").textContent = `Check these ${plural(groups.size, "message")} before I write them`;
+  $("track").replaceChildren(...[...groups].map(([name, bills]) => {
+    const key = `${job.id}:${name}`;
+    const box = el("input", { type: "checkbox", checked: !unticked.has(key), onchange: () => { box.checked ? unticked.delete(key) : unticked.add(key); count(); } });
+    const oldest = Math.max(...bills.map(daysLate));
+    return el("li", {}, el("label", { className: "who" }, box, el("span", {}, `${name}, ${bills.length > 1 ? `${bills.length} bills` : bills[0].id}`),
+      tag(bills.some((b) => b.action === "final_notice") ? "Final notice" : bills.some((b) => b.action === "firm_reminder") ? "Firm tone" : "AI pick", "The AI chose this from your instruction. Untick to leave it out.")),
+      el("strong", {}, rupees(bills.reduce((sum, b) => sum + b.outstandingPaise, 0))), el("span", { className: "hint" }, `${plural(oldest, "day")} late`));
+  }));
+  count();
+  $("write").onclick = () => call("/write", { jobId: job.id, leaveOut: [...groups.values()].filter((bills) => unticked.has(`${job.id}:${bills[0].client}`)).flatMap((b) => b.map((x) => x.id)) }, "Writing");
+  $("discard").onclick = () => call("/write", { jobId: job.id, leaveOut: items.map((i) => i.invoiceId) }, "Discarded. Nothing was written.");
+}
+
+// What the records say about this client, to help decide how hard to push.
+function about(inv) {
+  const same = state.invoices.filter((i) => i.client.toLowerCase() === inv.client.toLowerCase());
+  const owed = same.filter((i) => i.outstandingPaise > 0);
+  const delays = same.filter((i) => i.status === "paid" && i.payments.length)
+    .map((i) => Math.max(0, Math.round((Date.parse(i.payments.map((p) => p.paidOn).sort().at(-1)) - Date.parse(i.dueDate)) / 86_400_000)));
+  const broken = state.promises.filter((p) => p.client.toLowerCase() === inv.client.toLowerCase() && p.promisedDate < state.today
+    && state.invoices.find((i) => i.id === p.invoiceId)?.outstandingPaise > 0).length;
+  const fact = (k, v) => [el("dt", {}, k), el("dd", {}, v)];
+  return el("dl", { className: "about" },
+    ...fact("Owes in total", `${rupees(owed.reduce((sum, i) => sum + i.outstandingPaise, 0))} on ${plural(owed.length, "bill")}`),
+    ...fact("Usually pays", delays.length ? `${plural(Math.round(delays.reduce((a, b) => a + b, 0) / delays.length), "day")} after the due date` : "No paid bills yet"),
+    ...fact("Promises missed", broken ? String(broken) : "None"),
+    ...(owed.length > 1 ? fact("Other bills", el("span", {}, ...owed.filter((i) => i.id !== inv.id).map((i) => el("button", { type: "button", className: "link", onclick: () => show(i.id) }, i.id)))) : []));
+}
+
+// Money clients have themselves said they will pay in the next week.
+function expected() {
+  const latest = new Map(state.promises.map((p) => [p.invoiceId, p.promisedDate]));
+  const week = new Date(Date.parse(state.today) + 7 * 86_400_000).toISOString().slice(0, 10);
+  const due = [...latest].map(([id, date]) => [state.invoices.find((i) => i.id === id), date]).filter(([i]) => i?.outstandingPaise > 0);
+  const soon = due.filter(([, d]) => d >= state.today && d <= week).reduce((sum, [i]) => sum + i.outstandingPaise, 0);
+  const missed = due.filter(([, d]) => d < state.today).reduce((sum, [i]) => sum + i.outstandingPaise, 0);
+  return [soon ? el("span", { className: "tag sure", tabIndex: 0 }, `${rupees(soon)} promised this week`) : "",
+    missed ? el("span", { className: "tag late" }, `${rupees(missed)} past its promised date`) : ""];
 }
 
 function renderTable() {
@@ -304,10 +376,11 @@ function renderDrawer() {
   $("dSub").textContent = `${inv.id}, due ${date(inv.dueDate)}, total ${rupees(inv.amountPaise)}`;
   $("dAmount").textContent = rupees(inv.outstandingPaise);
   $("dStatus").replaceChildren(pill(label, colour));
+  $("about").replaceChildren(about(inv));
   $("dActions").replaceChildren(...(kind === "disputed" ? [el("button", { type: "button", onclick: () => call("/resolve", { invoiceId: inv.id }, "Dispute resolved") }, "Resolve dispute")] : []),
     ...waiting().filter((q) => q.invoiceId === inv.id).map((q) => decision(q, true)));
   const events = [
-    ...state.messages.filter((m) => m.invoiceId === inv.id).map((m) => [m.sentAt, receipt(m)]),
+    ...state.messages.filter((m) => billsOf(m).includes(inv.id)).map((m) => [m.sentAt, receipt(m)]),
     ...state.replies.filter((r) => r.invoiceId === inv.id).map((r) => [r.receivedAt, el("article", { className: "card receipt" },
       el("div", { className: "line" }, el("strong", {}, `${inv.client} wrote`), r.status === "done" ? pill(INTENT[r.intent] ?? r.intent, "amber") : pill("Reading", "blue")),
       el("p", {}, r.text))]),
@@ -349,6 +422,7 @@ function render() {
     button.style.flexGrow = sum;
     return [button];
   }));
+  $("expected").replaceChildren(...expected());
   const queue = waiting();
   $("badge").textContent = queue.length;
   $("badge").hidden = !queue.length;
@@ -407,7 +481,9 @@ for (const form of document.querySelectorAll("form[data-post]")) form.addEventLi
   e.preventDefault();
   const button = form.querySelector("button:not([type=button])");
   button.disabled = true;
-  const ok = await call(form.dataset.post, Object.fromEntries(new FormData(form)), form.dataset.toast);
+  const fields = Object.fromEntries(new FormData(form));
+  if (form.dataset.post === "/instruct") fields.review = true;
+  const ok = await call(form.dataset.post, fields, form.dataset.toast);
   button.disabled = false;
   if (!ok) return;
   if ("keep" in form.dataset) return; // shows what is saved, so it is not cleared
@@ -415,7 +491,35 @@ for (const form of document.querySelectorAll("form[data-post]")) form.addEventLi
   for (const input of form.querySelectorAll(".current")) input.value = current;
   if (form.closest("dialog.modal") || form.dataset.post === "/reply") form.closest("dialog").close();
 });
-for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => $(b.dataset.open).showModal();
+for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => {
+  if (b.dataset.open === "accountDialog") { $("settingsForm").language.value = state.settings.language; $("settingsForm").upi.value = state.settings.upi; }
+  $(b.dataset.open).showModal();
+};
+
+// A photo only fills the form; the owner checks it and presses Add.
+$("billPhoto").onchange = async () => {
+  const file = $("billPhoto").files[0];
+  if (!file) return;
+  $("billNote").textContent = "Reading the photo…";
+  try {
+    const url = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = fail; r.readAsDataURL(file); });
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const canvas = Object.assign(document.createElement("canvas"), { width: img.width * scale, height: img.height * scale });
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const res = await fetch("/read-bill", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: canvas.toDataURL("image/jpeg", 0.8) }) });
+    const out = await res.json();
+    if (out.error) throw new Error(out.error);
+    const form = $("billPhoto").closest("dialog").querySelector("form");
+    for (const [name, value] of Object.entries(out.bill)) if (value) form.elements[name].value = value;
+    $("billNote").textContent = "Check every field against the bill, then add it.";
+  } catch (e) {
+    $("billNote").textContent = e.message || "Could not read that photo. Type the details instead.";
+  }
+  $("billPhoto").value = "";
+};
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 for (const d of document.querySelectorAll("dialog")) d.addEventListener("close", () => document.body.append($("toast")));
 $("crash").onclick = () => call("/kill", {}, "Stopped. Watch it recover.");
@@ -444,6 +548,7 @@ if (Speech) {
   listener.onend = () => listening(false);
   listener.onerror = () => toast("Could not hear you. Type the instruction instead.", true);
   mic.onclick = () => {
+    listener.lang = state?.settings.language === "hi" ? "hi-IN" : "en-IN";
     if (mic.getAttribute("aria-pressed") === "true") return listener.stop();
     listening(true);
     listener.start();
