@@ -17,7 +17,7 @@ export async function planJob(db: d.Db, jobId: string, deps: Deps = {}): Promise
   const skipped = new Map<string, string>();
   let refused = "";
   const overdue = d.listOverdue(db, day);
-  const outside = limitsIn(job.instruction);
+  const outside = limitsIn(job.instruction, d.listInvoices(db).map((i) => i.client));
   const clients = new Set(d.listInvoices(db).map((i) => i.client.toLowerCase()));
   const no = (error: string) => ({ ok: false, error });
   // One call may name many invoices, so a long ledger still fits in the model's few turns.

@@ -218,6 +218,7 @@ const TONE = { friendly_reminder: "Friendly tone", firm_reminder: "Firm tone", f
 // Invoice numbers a message is about: several when one client's bills were combined.
 const billsOf = (m) => m.receipt.lines?.map((l) => l.invoice) ?? [m.invoiceId];
 const unticked = new Set();
+const offered = new Set();
 const READ = { paid_claim: "Nothing is marked paid on a claim.", promise: "Reminders pause until that date.", dispute: "Only you can mark it disputed.", discount_request: "Only you can agree a discount.", question: "Handed to you to answer.", unclear: "Handed to you to read." };
 
 let staged = null;
@@ -284,7 +285,7 @@ function renderRun(down) {
       row.querySelector(".who").append(tag(TONE[template] ?? TEMPLATE[template] ?? template, message.receipt.why === "promise_passed"
         ? "Firm because the date they promised has passed. The code decided this, not the AI."
         : message.receipt.why === "first" ? "First reminder, so it is friendly. The AI chose who; the figures come from your records."
-        : "AI picked this wording from the approved set. It cannot change a figure."));
+        : "AI picked this wording from the approved set. It cannot change a figure.", ["first", "promise_passed"].includes(message.receipt.why) ? "sure" : "ai"));
       const actions = delivery(message, inv);
       if (!claimed) actions.querySelector(".hands")?.append(el("button", { type: "button", onclick: () => replyTo(inv.id) }, "Log a reply"));
       const slip = el("div", { className: fresh ? "slip fresh" : "slip" }, sourced(message, inv),
@@ -308,13 +309,18 @@ function renderRun(down) {
 
 // The AI's picks, one line per client, for the owner to check before anything is written.
 function renderReview(job, items) {
+  // Bills already messaged today get their own line, unticked until the owner asks for them.
   const groups = new Map();
   for (const i of items) {
     const inv = state.invoices.find((v) => v.id === i.invoiceId);
-    groups.set(inv.client, [...(groups.get(inv.client) ?? []), { ...inv, action: i.action }]);
+    const recent = i.note === "messaged today";
+    const name = recent ? `${inv.client} (messaged today)` : inv.client;
+    if (recent && !offered.has(`${job.id}:${name}`)) { offered.add(`${job.id}:${name}`); unticked.add(`${job.id}:${name}`); }
+    groups.set(name, [...(groups.get(name) ?? []), { ...inv, action: i.action }]);
   }
+  const off = () => [...groups].filter(([name]) => unticked.has(`${job.id}:${name}`)).flatMap(([, bills]) => bills.map((x) => x.id));
   const count = () => {
-    const kept = [...groups.values()].filter((bills) => !unticked.has(`${job.id}:${bills[0].client}`));
+    const kept = [...groups].filter(([name]) => !unticked.has(`${job.id}:${name}`)).map(([, bills]) => bills);
     const total = kept.flat().reduce((sum, bill) => sum + bill.outstandingPaise, 0);
     // A final notice is not written yet: it goes to Needs you for the owner's OK.
     const writes = kept.filter((bills) => bills.some((b) => b.action !== "final_notice")).length;
@@ -334,7 +340,7 @@ function renderReview(job, items) {
       el("strong", {}, rupees(bills.reduce((sum, b) => sum + b.outstandingPaise, 0))), el("span", { className: "hint" }, `${plural(oldest, "day")} late`));
   }));
   count();
-  $("write").onclick = () => call("/write", { jobId: job.id, leaveOut: [...groups.values()].filter((bills) => unticked.has(`${job.id}:${bills[0].client}`)).flatMap((b) => b.map((x) => x.id)) }, "Writing");
+  $("write").onclick = () => call("/write", { jobId: job.id, leaveOut: off() }, "Writing");
   $("discard").onclick = () => call("/write", { jobId: job.id, leaveOut: items.map((i) => i.invoiceId) }, "Discarded. Nothing was written.");
 }
 

@@ -19,7 +19,7 @@ export async function ask(name: string, instructions: string, input: string, too
       const message = (e as Error).message;
       if (attempt >= retries || !/\b429\b/.test(message)) throw e;
       // Free model tiers limit requests per minute. Wait as long as the provider asks, up to a minute.
-      const seconds = Math.min(Number(/retry(?:Delay"?:\s*"| in )([\d.]+)s/i.exec(message)?.[1] ?? 20), 60);
+      const seconds = Math.max(2, Math.min(Number(/retry(?:Delay"?:\s*"| in )([\d.]+)s/i.exec(message)?.[1] ?? 20), 60));
       console.log(`${name}: rate limited, retrying in ${seconds}s`);
       await new Promise((r) => setTimeout(r, seconds * 1000));
     }

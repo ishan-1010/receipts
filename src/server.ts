@@ -47,11 +47,10 @@ async function body(req: IncomingMessage): Promise<any> {
 /** At most `max` calls per key in any hour. Protects the model bill from a runaway client. */
 function limiter(max: number) {
   const seen = new Map<string, number[]>();
-  return (key: string) => {
-    const recent = (seen.get(key) ?? []).filter((t) => t > Date.now() - 3_600_000);
-    if (recent.length >= max) throw new Error("hourly limit reached; try again later");
-    seen.set(key, [...recent, Date.now()]);
-  };
+  const recent = (key: string) => (seen.get(key) ?? []).filter((t) => t > Date.now() - 3_600_000);
+  const check = (key: string) => { if (recent(key).length >= max) throw new Error("hourly limit reached; try again later"); };
+  const count = (key: string) => { seen.set(key, [...recent(key), Date.now()]); };
+  return Object.assign((key: string) => { check(key); count(key); }, { check, count });
 }
 
 const text = (value: unknown, what: string, max: number) => {
@@ -156,7 +155,9 @@ export async function startServer(port: number, opts: Options = {}) {
   };
 
   const modelCalls = limiter(Number(process.env.MODEL_CALLS_PER_HOUR || 60));
-  const signups = limiter(10);
+  // Wrong invite codes are counted per caller, so one person guessing cannot shut everyone else out.
+  const wrongCodes = limiter(10);
+  const signups = limiter(50);
 
   type Handler = (db: d.Db, b: any, user: auth.User) => object | Promise<object>;
   const post: Record<string, Handler> = {
@@ -223,8 +224,8 @@ export async function startServer(port: number, opts: Options = {}) {
   const tokenOf = (req: IncomingMessage) => new RegExp(`(?:^|; )${COOKIE}=([\\w-]+)`).exec(req.headers.cookie ?? "")?.[1] ?? "";
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    const reply = (code: number, data: object, headers: Record<string, string> = {}) =>
-      res.writeHead(code, { ...headers, "content-type": "application/json", ...headers }).end(JSON.stringify(data));
+    const reply = (code: number, data: object, extra: Record<string, string> = {}) =>
+      res.writeHead(code, { ...headers, "content-type": "application/json", ...extra }).end(JSON.stringify(data));
     const path = req.url!.split("?")[0]!;
     if (req.method === "GET") {
       const file = Object.hasOwn(FILES, path) ? FILES[path] : undefined;
@@ -242,10 +243,13 @@ export async function startServer(port: number, opts: Options = {}) {
 
     if (path === "/login" || path === "/signup" || path === "/recover") {
       const b = await body(req);
-      if (path === "/signup") signups("all");
+      // Behind a host's proxy the caller is the last forwarded address; earlier ones can be made up.
+      const caller = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress).split(",").at(-1)!.trim();
+      if (path === "/signup") { wrongCodes.check(caller); signups.check("all"); }
       const session: { token: string; recoveryCode?: string } = path === "/login" ? await auth.login(accounts, b.email, b.password)
         : path === "/recover" ? await auth.recover(accounts, b.email, b.code, b.password)
-        : await auth.signup(accounts, b, signupCode);
+        : await auth.signup(accounts, b, signupCode).catch((e: Error) => { if (/invite code/.test(e.message)) wrongCodes.count(caller); throw e; });
+      if (path === "/signup") signups.count("all");
       ledger(auth.userFor(accounts, session.token)!.businessId);
       return void reply(200, { ok: true, recoveryCode: session.recoveryCode }, { "set-cookie": cookie(session.token, auth.SESSION_DAYS * 86_400) });
     }

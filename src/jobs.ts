@@ -35,10 +35,11 @@ export function addItem(db: d.Db, jobId: string, invoiceId: string, action: Acti
   if (!d.getInvoice(db, invoiceId)) throw new Error(`unknown invoice ${invoiceId}`);
   const sent = d.sentFor(db, invoiceId);
   const recent = sent.some((m) => !m.key.includes(":reply:") && Date.now() - Date.parse(m.sentAt) < 86_400_000);
-  if (recent) throw new Error(`${invoiceId} was already messaged in the last 24 hours`);
+  // With a review the owner sees it, unticked, and decides. Without one it is never repeated in a day.
+  if (recent && !all<Job>(db, "SELECT * FROM jobs WHERE id = ?", jobId)[0]?.review) throw new Error(`${invoiceId} was already messaged in the last 24 hours`);
   const round = sent.filter((m) => m.key.startsWith(`${invoiceId}:${action}:`)).length + 1;
   const seq = all<{ n: number }>(db, "SELECT COUNT(*) + 1 AS n FROM items WHERE jobId = ?", jobId)[0]!.n;
-  db.prepare("INSERT INTO items (jobId, seq, invoiceId, action, round) VALUES (?, ?, ?, ?, ?)").run(jobId, seq, invoiceId, action, round);
+  db.prepare("INSERT INTO items (jobId, seq, invoiceId, action, round, note) VALUES (?, ?, ?, ?, ?, ?)").run(jobId, seq, invoiceId, action, round, recent ? "messaged today" : "");
 }
 export const markReady = (db: d.Db, jobId: string): void => {
   db.prepare("UPDATE jobs SET status = CASE WHEN review THEN 'review' ELSE 'ready' END WHERE id = ? AND status = 'planning'").run(jobId);
@@ -164,6 +165,9 @@ async function runItem(db: d.Db, item: Item, journal: SqliteOmegaDurableTaskJour
     ],
   });
   if (receipt.status !== "succeeded") throw new Error(`step failed for ${inv.id}`);
+  // A step finished before a crash is not run again, so the outbox says whether anything was written.
+  if (note === "sent" && !db.prepare("SELECT 1 FROM outbox WHERE key = ?").get(`${inv.id}:${item.action}:${item.round}`))
+    note = blockedReason(db, inv, today(deps)) || "not written";
   return note;
 }
 

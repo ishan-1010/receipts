@@ -1,19 +1,25 @@
-type Candidate = { daysOverdue: number; outstandingPaise: number };
+type Candidate = { client?: string; daysOverdue: number; outstandingPaise: number };
 
 const DAYS = /(more than|over|above|older than|at least|>)\s*(\d+)\+?\s*days?/i;
 const AMOUNT = /(more than|over|above|at least|>)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|lakhs?)?(?![\d,.]*\s*days?)/i;
 // "skip those over 30 days" means the opposite, so a clause that says this is left to the model.
 const REVERSED = /\b(skip|except|excluding|leave|ignore|not|don't|dont|under|below|less|unless)\b/i;
 
+// The instruction treats another group differently, so no single limit speaks for the whole ledger.
+// "skip the rest" is not another group, and "also skip disputes" only leaves more out.
+const OTHER_GROUP = /(?<!\b(?:skip|leave|ignore)\s(?:the\s|all\s)?)\b(else|rest|others?|otherwise)\b|\b(also(?!\s+(?:skip|leave|ignore|exclude|don't|dont|do not))|as well)\b/i;
+// "use a firm tone above 50000" says how to write, not who to leave out.
+const TONE_ONLY = /\btone\b/i;
+
 /**
  * The day and amount limits the owner stated plainly, read by code rather than by the model.
  * Returns why an invoice falls outside them, or "". Wording it cannot read for certain sets no limit.
  */
-export function limitsIn(instruction: string): (inv: Candidate) => string {
+export function limitsIn(instruction: string, clients: string[] = []): (inv: Candidate) => string {
   const rules: ((inv: Candidate) => string)[] = [];
-  if (!/\bor\b/i.test(instruction)) {
+  if (!/\bor\b/i.test(instruction) && !OTHER_GROUP.test(instruction)) {
     for (const clause of instruction.split(/,(?!\d)|[.;](?!\d)|\bbut\b/i)) {
-      if (REVERSED.test(clause)) continue;
+      if (REVERSED.test(clause) || TONE_ONLY.test(clause)) continue;
       const days = DAYS.exec(clause);
       if (days) {
         const n = Number(days[2]), inclusive = days[1]!.toLowerCase() === "at least";
@@ -32,5 +38,9 @@ export function limitsIn(instruction: string): (inv: Candidate) => string {
       }
     }
   }
-  return (inv) => rules.map((rule) => rule(inv)).find(Boolean) ?? "";
+  // A client named apart from the limit ("remind Khan and everyone over 40 days") is left to the model.
+  const named = new Set(instruction.split(/,(?!\d)|[.;](?!\d)|\b(?:and|but|plus)\b/i)
+    .filter((part) => !REVERSED.test(part) && !DAYS.test(part) && !AMOUNT.test(part))
+    .flatMap((part) => clients.filter((c) => part.toLowerCase().includes(c.toLowerCase()))).map((c) => c.toLowerCase()));
+  return (inv) => named.has(inv.client?.toLowerCase() ?? "") ? "" : rules.map((rule) => rule(inv)).find(Boolean) ?? "";
 }
