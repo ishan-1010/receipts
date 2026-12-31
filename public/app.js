@@ -307,10 +307,11 @@ function renderReview(job, items) {
     groups.set(inv.client, [...(groups.get(inv.client) ?? []), { ...inv, action: i.action }]);
   }
   const count = () => {
-    const n = [...groups.values()].filter((bills) => !unticked.has(`${job.id}:${bills[0].client}`)).length;
-    $("write").textContent = n ? `${state.emailOn ? "Send" : "Write"} ${plural(n, "message")}` : "Write nothing";
+    const kept = [...groups.values()].filter((bills) => !unticked.has(`${job.id}:${bills[0].client}`));
+    const total = kept.flat().reduce((sum, bill) => sum + bill.outstandingPaise, 0);
+    $("runTitle").textContent = `Check before I write: ${plural(kept.length, "message")}, ${rupees(total)}`;
+    $("write").textContent = kept.length ? `${state.emailOn ? "Send" : "Write"} ${plural(kept.length, "message")}` : "Write nothing";
   };
-  $("runTitle").textContent = `Check these ${plural(groups.size, "message")} before I write them`;
   $("track").replaceChildren(...[...groups].map(([name, bills]) => {
     const key = `${job.id}:${name}`;
     const box = el("input", { type: "checkbox", checked: !unticked.has(key), onchange: () => { box.checked ? unticked.delete(key) : unticked.add(key); count(); } });
@@ -351,11 +352,14 @@ function expected() {
     missed ? el("span", { className: "tag late" }, `${rupees(missed)} past its promised date`) : ""];
 }
 
+const inTab = (i, key) => key === "all" || statusOf(i)[0] === key
+  || (key === "overdue" && statusOf(i)[0] === "paused" && i.dueDate < state.today);
+
 function renderTable() {
   const term = $("search").value.trim().toLowerCase();
-  const rows = state.invoices.toSorted((a, b) => (statusOf(a)[0] === "paid") - (statusOf(b)[0] === "paid") || a.dueDate.localeCompare(b.dueDate)).filter((i) => (filter === "all" || statusOf(i)[0] === filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
+  const rows = state.invoices.toSorted((a, b) => (statusOf(a)[0] === "paid") - (statusOf(b)[0] === "paid") || a.dueDate.localeCompare(b.dueDate)).filter((i) => inTab(i, filter) && `${i.client} ${i.id}`.toLowerCase().includes(term));
   $("tabs").replaceChildren(...Object.entries(FILTERS).map(([key, label]) => {
-    const count = state.invoices.filter((i) => key === "all" || statusOf(i)[0] === key).length;
+    const count = state.invoices.filter((i) => inTab(i, key)).length;
     const b = el("button", { type: "button", onclick: () => { filter = key; renderTable(); } }, `${label} ${count}`);
     b.setAttribute("aria-pressed", String(filter === key));
     return b;

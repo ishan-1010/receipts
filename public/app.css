@@ -303,3 +303,28 @@ select { width:100%; font:inherit; border:1px solid var(--strong); border-radius
 .photo + .hint { margin-bottom:14px; }
 .message { white-space:pre-line; overflow-wrap:anywhere; }
 .modal { max-height:90dvh; overflow-y:auto; }
+
+/* The approve button stays in reach on a long list. */
+.run-head:has(#write:not([hidden])) { position:sticky; top:0; z-index:3; background:#fbfcfff5; margin:0 -10px; padding:10px; border-radius:12px; }
+#view-inbox, #view-messages { max-width:760px; }
+
+@media (max-width:760px) {
+  /* Brand and account on one line, then the tabs. */
+  aside { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; }
+  aside nav { grid-row:2; grid-column:1 / -1; gap:2px; }
+  nav a { padding:0 11px; }
+  .system { grid-row:1; grid-column:2; border:0; padding:0; justify-self:end; text-align:right; }
+  .account { justify-content:flex-end; } .account strong { display:none; }
+  /* Three ages side by side, so the instruction box is on the first screen. */
+  .ages { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .ages button { padding:8px; min-width:0; } .ages b { font-size:15px; } .ages span:last-child:not(:first-of-type) { display:none; }
+  /* Each invoice is a small card: who and how much, then which and how late. */
+  #view-invoices thead { display:none; }
+  #view-invoices table, #rows { display:block; width:100%; }
+  #rows tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:12px 14px; border-bottom:1px solid var(--line); }
+  #rows td { display:block; border:0; padding:0; }
+  #rows td:nth-child(1) { grid-area:1 / 1; } #rows td:nth-child(4) { grid-area:1 / 2; text-align:right; font-weight:600; }
+  #rows td:nth-child(2) { grid-area:2 / 1; color:var(--soft); font-size:12px; } #rows td:nth-child(5) { grid-area:2 / 2; text-align:right; }
+  #rows td:nth-child(3) { display:none; }
+  #rows td[colspan] { grid-area:1 / 1 / 2 / 3; }
+}

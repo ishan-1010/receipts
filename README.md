@@ -4,7 +4,7 @@
 
 Small businesses that sell on credit chase unpaid invoices by hand. Receipts takes an instruction in plain words, writes the follow-ups, reads client replies and asks the owner when it should not decide alone.
 
-![A run interrupted by a crash: one follow-up written, the crash marked, the rest carrying on](docs/images/crash-detail.jpg)
+![Three follow-ups with every figure highlighted. One client says they have already paid, so chasing has stopped until the owner checks](docs/images/reply.jpg)
 
 Built by Ishan Katoch on [Omega](https://www.npmjs.com/package/@future-agi/omega-core).
 
