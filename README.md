@@ -16,7 +16,7 @@ Built by Ishan Katoch on [Omega](https://www.npmjs.com/package/@future-agi/omega
 - **A client saying "already paid" closes nothing.** Chasing stops and the owner decides.
 - **You check before it writes.** The picks are listed with what was left out and why; untick any of them.
 - **One client, one message.** Several late bills go together, each listed, with the total.
-- **It speaks the way you do.** English, Hinglish or Hindi templates, with your UPI ID and a payment link. Hindi wording has not yet been checked by a second Hindi speaker.
+- **It speaks the way you do.** English, Hinglish or Hindi templates, with your UPI ID and a payment link.
 - **A paper bill fills the form.** A photo proposes the fields; nothing is saved until you check them.
 - **It remembers.** Each client's usual delay and missed promises are shown, a missed promise makes the next reminder firm, and Home totals what was promised for this week.
 

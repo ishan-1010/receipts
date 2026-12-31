@@ -23,13 +23,13 @@ const HINGLISH: Record<TemplateId, string> = {
 };
 
 const HI: Record<TemplateId, string> = {
-  friendly_reminder: "नमस्ते {client} जी, एक छोटा सा स्मरण: बिल {invoice} पर {amount} बाकी है, देय तारीख {due_date} थी। कब तक भेज पाएँगे, बता दीजिए?",
+  friendly_reminder: "नमस्ते {client} जी, बस याद दिला रहे हैं: बिल {invoice} पर {amount} बाकी है, देय तारीख {due_date} थी। कब तक भेज पाएँगे, बता दीजिए?",
   firm_reminder: "नमस्ते {client} जी, बिल {invoice} (देय तारीख {due_date}) पर {amount} अभी भी बाकी है। कृपया भुगतान की तारीख बताइए।",
-  final_notice: "नमस्ते {client} जी, बिल {invoice} (देय तारीख {due_date}) के {amount} के लिए यह अंतिम स्मरण है। कृपया भुगतान करें या जवाब दें।",
-  statement: "नमस्ते {client} जी, एक छोटा सा स्मरण: {count} बिलों पर कुल {amount} बाकी है: {list}। कब तक भेज पाएँगे, बता दीजिए?",
+  final_notice: "नमस्ते {client} जी, बिल {invoice} (देय तारीख {due_date}) के {amount} के लिए आख़िरी बार याद दिला रहे हैं। कृपया भुगतान करें या जवाब दें।",
+  statement: "नमस्ते {client} जी, बस याद दिला रहे हैं: {count} बिलों पर कुल {amount} बाकी है: {list}। कब तक भेज पाएँगे, बता दीजिए?",
   firm_statement: "नमस्ते {client} जी, {count} बिलों पर कुल {amount} अभी भी बाकी है: {list}। कृपया भुगतान की तारीख बताइए।",
-  reference_request: "नमस्ते {client} जी, यह भुगतान अभी दिख नहीं रहा। बिल {invoice} का ट्रांज़ैक्शन रेफ़रेंस भेज दीजिए?",
-  promise_ack: "धन्यवाद। हमने नोट कर लिया है, बाद में देखेंगे।",
+  reference_request: "नमस्ते {client} जी, यह भुगतान अभी दिख नहीं रहा। बिल {invoice} का ट्रांज़ैक्शन रेफ़रेंस भेज दीजिए।",
+  promise_ack: "हमने नोट कर लिया है, धन्यवाद।",
   passed_to_owner: "धन्यवाद। आपका संदेश मालिक तक पहुँचा दिया है।",
 };
 
