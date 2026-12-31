@@ -78,6 +78,7 @@
       <label for="instruction">Who should we follow up with?</label>
       <div class="row">
         <input id="instruction" name="text" required autocomplete="off" placeholder="For example, chase everything more than 30 days overdue">
+        <button type="button" id="speak" aria-pressed="false" hidden>Speak</button>
         <button class="primary" id="compose">Write follow-ups</button>
       </div>
       <div class="suggestions" id="suggestions"></div>
@@ -86,17 +87,16 @@
     <article class="card" id="run" hidden>
       <h2 id="runTitle"></h2>
       <p class="hint" id="runSub"></p>
+      <p class="hint slow" id="slow" hidden>The model is taking a while. Nothing is written until it answers.</p>
+      <p class="key" id="highlighted" hidden><mark>Highlighted</mark> figures are copied from your records by code. The AI never writes them.</p>
       <ul class="left-out" id="leftOut"></ul>
       <div class="actions start run-actions"><button type="button" id="stop" hidden>Stop</button><button type="button" class="primary" id="resume" hidden>Continue</button></div>
       <ol class="track" id="track"></ol>
     </article>
 
-    <div class="stats">
-      <div><b id="collected">₹0</b><span>Collected</span></div>
-      <div><b id="sent">0</b><span>Follow-ups</span></div>
-      <div><b id="waiting">0</b><span>Waiting for you</span></div>
-      <div data-demo hidden><b id="blocked">0</b><span>Repeat sends blocked</span></div>
-      <div data-demo hidden><b id="kills">0</b><span>Crashes recovered</span></div>
+    <div class="stats" data-demo hidden>
+      <div><b id="blocked">0</b><span>Repeat sends blocked</span></div>
+      <div><b id="kills">0</b><span>Crashes recovered</span></div>
     </div>
 
     <div class="split">

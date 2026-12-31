@@ -144,6 +144,19 @@ function delivery(m, inv) {
   return el("div", { className: "delivery" }, el("span", { className: "hint" }, note), hands);
 }
 
+const longDate = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+// Marks every figure in a message with the record it was copied from.
+function sourced(m, inv) {
+  const r = m.receipt;
+  const facts = [[rupees(r.amountPaise), `Owed on ${inv.id}`], [longDate(r.dueDate), "Due date on the bill"], [inv.id, "Invoice number"], [inv.client, "Client name"]];
+  let parts = [m.body];
+  for (const [text, from] of facts) parts = parts.flatMap((part) => typeof part !== "string" ? [part]
+    : part.split(text).flatMap((piece, n) => n ? [el("mark", { tabIndex: 0, textContent: text }), piece] : [piece])
+      .map((node) => (node.tagName === "MARK" && !node.dataset.from && (node.dataset.from = from), node)));
+  return el("p", { className: "message" }, ...parts.filter((part) => part !== ""));
+}
+
 function receipt(m) {
   const inv = state.invoices.find((i) => i.id === m.invoiceId);
   const r = m.receipt;
@@ -162,9 +175,20 @@ function receipt(m) {
   proof.addEventListener("toggle", () => (proof.open ? open.add(m.key) : open.delete(m.key)));
   return el("article", { className: "card receipt" },
     el("div", { className: "line" }, el("strong", {}, `${inv.client}, ${inv.id}`), el("span", { className: "hint" }, `${TEMPLATE[r.template] ?? r.template}, ${clock(m.sentAt)}`)),
-    el("p", {}, m.body), delivery(m, inv), proof);
+    sourced(m, inv), delivery(m, inv), proof);
 }
 
+function replyTo(invoiceId) {
+  show(invoiceId);
+  const box = document.querySelector('[data-post="/reply"]');
+  box.closest("details").open = true;
+  box.text.focus();
+}
+
+// One line that separates the model's judgment from what the code guarantees.
+const who = (lead, what, rule) => el("p", { className: "who-did" }, el("span", { className: "ai" }, `${lead} ${what}`), rule ? el("span", { className: "rule" }, rule) : "");
+
+let staged = null;
 function renderRun(down) {
   const job = state.jobs.at(-1);
   $("run").hidden = !job;
@@ -185,6 +209,11 @@ function renderRun(down) {
   if (demo && job.status === "done" && crashes.length && items.length) title += ` Recovered from ${plural(crashes.length, "crash", "crashes")} without repeating a message.`;
   $("stop").hidden = !["planning", "ready"].includes(job.status);
   $("resume").hidden = job.status !== "stopped";
+  if (staged !== job.id && ["planning", "ready"].includes(job.status)) {
+    staged = job.id;
+    document.querySelector(".composer").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  $("slow").hidden = job.status !== "planning";
   $("runTitle").textContent = title;
   $("runSub").textContent = `“${job.instruction}”`;
   $("leftOut").replaceChildren(...(job.status !== "failed" && job.note ? job.note.split("\n").map((line) => el("li", {}, line)) : []));
@@ -197,8 +226,20 @@ function renderRun(down) {
     // A stamp lands once, when the row first finishes, not on every redraw.
     const fresh = i.status !== "todo" && !stamped.has(key) ? " fresh" : "";
     if (i.status !== "todo") stamped.add(key);
-    return el("li", { className: kind }, el("span", { className: "mark" }), el("span", {}, `${inv.client}, ${inv.id}`),
-      el("strong", {}, rupees(inv.outstandingPaise)), el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, label));
+    const message = i.note === "sent" ? state.messages.findLast((m) => m.invoiceId === i.invoiceId && m.receipt.jobId === job.id) : null;
+    const reply = message ? state.replies.findLast((r) => r.invoiceId === i.invoiceId && r.receivedAt >= message.sentAt) : null;
+    const claimed = waiting().some((q) => q.invoiceId === i.invoiceId && q.kind === "mark_paid");
+    const row = el("li", { className: claimed ? "held" : kind }, el("span", { className: "who" }, `${inv.client}, ${inv.id}`),
+      el("strong", {}, rupees(inv.outstandingPaise)),
+      el("span", { className: i.status === "todo" ? "hint" : `stamp${fresh}` }, claimed ? "Says paid" : label));
+    if (message) row.append(el("div", { className: fresh ? "slip fresh" : "slip" },
+      who("AI chose", `a ${(TEMPLATE[message.receipt.template] ?? message.receipt.template).toLowerCase()}`),
+      sourced(message, inv),
+      reply ? el("p", { className: "theirs" }, `${inv.client} replied: “${reply.text}”`) : "",
+      reply?.status === "done" ? who("AI read it as", (INTENT[reply.intent] ?? reply.intent).toLowerCase(), claimed ? "Code never marks a bill paid on a claim" : "Code decides what happens next") : "",
+      claimed ? el("p", { className: "verdict" }, "Chasing stopped. It waits for you to check the payment.")
+        : el("button", { type: "button", className: "link", onclick: () => replyTo(inv.id) }, `${inv.client} replied`)));
+    return row;
   });
   // Insert from the end so earlier positions do not shift.
   if (demo && items.length) for (const c of [...crashes].reverse()) rows.splice(c.done, 0, el("li", { className: "crashed" }, "Crash happened here"));
@@ -275,15 +316,12 @@ function render() {
     button.style.flexGrow = sum;
     return [button];
   }));
-  $("collected").textContent = rupees(state.invoices.reduce((sum, i) => sum + i.payments.reduce((n, p) => n + p.paise, 0), 0));
-  $("sent").textContent = state.committedMessages;
-  $("blocked").textContent = state.duplicateAttemptsBlocked;
-  $("kills").textContent = state.kills;
   const queue = waiting();
-  $("waiting").textContent = queue.length;
   $("badge").textContent = queue.length;
   $("badge").hidden = !queue.length;
   renderRun(down);
+  document.querySelector(".split").hidden = state.jobs.length > 0;
+  $("highlighted").hidden = !document.querySelector("#track mark");
   $("businessName").textContent = state.business.name;
   const boss = state.business.role === "owner";
   $("signedInAs").textContent = `Signed in as ${state.business.email}, ${boss ? "owner" : "teammate"} of ${state.business.name}.`;
@@ -342,7 +380,7 @@ for (const form of document.querySelectorAll("form[data-post]")) form.addEventLi
   if ("keep" in form.dataset) return; // shows what is saved, so it is not cleared
   form.reset();
   for (const input of form.querySelectorAll(".current")) input.value = current;
-  if (form.closest("dialog.modal")) form.closest("dialog").close();
+  if (form.closest("dialog.modal") || form.dataset.post === "/reply") form.closest("dialog").close();
 });
 for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => $(b.dataset.open).showModal();
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
@@ -360,6 +398,23 @@ suggest("suggestions", "#instruction", demo ? [
   "Chase everything more than 30 days overdue",
   "Chase invoices above ₹50,000",
 ]);
+
+// Speaking only fills the box. The owner reads it and presses the button.
+const Speech = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+if (Speech) {
+  const mic = $("speak");
+  const listener = Object.assign(new Speech(), { lang: "en-IN", interimResults: true });
+  const listening = (on) => { mic.setAttribute("aria-pressed", String(on)); mic.textContent = on ? "Listening" : "Speak"; };
+  listener.onresult = (e) => { $("instruction").value = [...e.results].map((r) => r[0].transcript).join(""); };
+  listener.onend = () => listening(false);
+  listener.onerror = () => toast("Could not hear you. Type the instruction instead.", true);
+  mic.onclick = () => {
+    if (mic.getAttribute("aria-pressed") === "true") return listener.stop();
+    listening(true);
+    listener.start();
+  };
+  mic.hidden = false;
+}
 
 $("sample").onclick = () => call("/sample", {}, "Sample invoices added");
 $("authSwitch").onclick = () => authMode(authScreen === "signin" ? "signup" : "signin");

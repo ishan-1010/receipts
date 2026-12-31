@@ -257,3 +257,34 @@ th { border-bottom:2px solid var(--ink); }
   .cover .receipt { display:none; }
   .ages { flex-direction:column; }
 }
+
+/* The run, line by line, like entries in the book */
+.composer { scroll-margin-top:16px; }
+#run { padding:22px 24px; }
+#runTitle { font-size:26px; }
+.track li { grid-template-columns:minmax(0,1fr) auto 118px; gap:6px 18px; padding:14px 0; border-top:1px solid var(--line); }
+.track .who { font:600 19px/1.4 var(--serif); }
+.track li > strong { font:700 20px/1.4 var(--serif); }
+.track li > .stamp, .track li > .hint { justify-self:end; }
+.track .next { background:var(--amber-tint); box-shadow:0 0 0 12px var(--amber-tint); }
+.track .slip { grid-column:1 / -1; border-left:3px solid var(--strong); padding-left:14px; }
+.track .slip.fresh { animation:print .45s ease-out; }
+.track .held .slip { border-color:#e39a14; }
+@keyframes print { from { clip-path:inset(0 0 100% 0); } to { clip-path:inset(0 0 0 0); } }
+.theirs { margin-top:8px; font-weight:650; }
+.verdict { color:var(--amber); font-weight:650; }
+.slip .link { font-size:13px; }
+.message { font:17px/1.7 var(--serif); }
+.message mark { position:relative; background:linear-gradient(transparent 58%, #f3d27a 58%); color:inherit; cursor:help; }
+.message mark:hover::after, .message mark:focus::after { content:"From your records: " attr(data-from); position:absolute; left:0; bottom:calc(100% + 6px); z-index:4; white-space:nowrap; background:var(--ink); color:#fff; border-radius:4px; padding:4px 10px; font:600 13px/1.5 system-ui, sans-serif; }
+.slow { animation:appear 0s 6s both; }
+@keyframes appear { from { visibility:hidden; } }
+body > aside .account { flex-direction:column; align-items:flex-start; }
+.who-did { display:flex; flex-wrap:wrap; gap:6px 10px; margin:6px 0; font-size:13px; font-weight:600; }
+.who-did span { padding:2px 10px; border:1px solid; border-radius:3px; }
+.who-did .ai { color:var(--brand); border-style:dashed; }
+.who-did .rule { color:var(--green); }
+#speak[aria-pressed="true"] { background:var(--brand); border-color:var(--brand); color:#fff; animation:pulse .8s ease-in-out infinite alternate; }
+.key { margin-top:10px; font-size:13px; font-weight:600; color:var(--green); }
+.key mark { background:linear-gradient(transparent 58%, #f3d27a 58%); color:var(--ink); }
+@media (max-width:760px) { .track li { grid-template-columns:minmax(0,1fr) auto; } .track .who { grid-column:1 / -1; } #runTitle { font-size:21px; } .message mark:hover::after, .message mark:focus::after { white-space:normal; width:200px; } }
