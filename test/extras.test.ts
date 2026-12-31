@@ -121,3 +121,30 @@ test("a first reminder asks the model nothing, so a long run does not burn the q
   assert.equal(JSON.parse(sent(db)[0].receipt).why, "first");
   assert.equal(JSON.parse(sent(db)[0].receipt).template, "friendly_reminder");
 });
+
+const reads = (intent: string, onTone = () => {}) => ({ today, providerFromModel: () => toolModel((input) => {
+  if (input.includes("earlierMessages")) { onTone(); return [{ name: "choose_template", arguments: { template: "friendly_reminder" } }]; }
+  return [{ name: "record_reply", arguments: { intent, promisedDate: "" } }];
+}) });
+
+test("a payment claim waiting when the run reaches that bill is read first, and nothing is written for it", async () => {
+  const { db, journal } = fresh();
+  const job = jobs.createJob(db, "chase overdue");
+  for (const id of ["B-1", "A-1"]) jobs.addItem(db, job, id, "reminder");
+  jobs.markReady(db, job);
+  d.receiveReply(db, { id: "r1", invoiceId: "A-1", text: "already paid" });
+  await jobs.tick(db, journal, reads("paid_claim"));
+  assert.deepEqual(sent(db).map((m) => m.key).sort(), ["A-1:reply:r1", "B-1:reminder:1"]);
+  assert.match(jobs.listItems(db).find((i) => i.invoiceId === "A-1")!.note, /waiting/);
+});
+
+test("a reply that arrives while a message is being drafted holds that message", async () => {
+  const { db, journal } = fresh();
+  d.send(db, { key: "B-1:reminder:1", invoiceId: "B-1", body: "earlier", receipt: {} });
+  const job = jobs.createJob(db, "chase overdue");
+  db.prepare("INSERT INTO items (jobId, seq, invoiceId, action, round) VALUES (?, 1, 'B-1', 'reminder', 2)").run(job);
+  jobs.markReady(db, job);
+  await jobs.tick(db, journal, reads("paid_claim", () => { d.receiveReply(db, { id: "r2", invoiceId: "B-1", text: "already paid" }); }));
+  assert.ok(!sent(db).some((m) => m.key === "B-1:reminder:2"));
+  assert.equal(d.listQueue(db)[0]!.kind, "mark_paid");
+});

@@ -170,6 +170,9 @@ export function nextReply(db: Db): Reply | undefined {
   if (r) db.prepare("UPDATE replies SET status = 'processing' WHERE id = ?").run(r.id);
   return r;
 }
+/** A reply nobody has acted on yet. It may say the bill is paid, so nothing is chased until it is read. */
+export const unreadReply = (db: Db, invoiceId: string): boolean =>
+  !!db.prepare("SELECT 1 FROM replies WHERE invoiceId = ? AND status <> 'done'").get(invoiceId);
 export const finishReply = (db: Db, id: string, intent: string): void => {
   db.prepare("UPDATE replies SET status = 'done', intent = ? WHERE id = ?").run(intent, id);
 };

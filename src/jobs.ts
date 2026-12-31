@@ -79,6 +79,7 @@ export function blockedReason(db: d.Db, inv: d.Invoice, day: string): string {
   if (inv.pausedUntil && inv.pausedUntil >= day) return `paused until ${inv.pausedUntil}`;
   if (d.listQueue(db).some((q) => q.invoiceId === inv.id && q.state === "pending" && q.kind !== "final_notice"))
     return "waiting for your review of a reply";
+  if (d.unreadReply(db, inv.id)) return "waiting to read a reply";
   return "";
 }
 export const facts = (db: d.Db, inv: d.Invoice): Facts =>
@@ -172,6 +173,8 @@ export async function runJob(db: d.Db, jobId: string, journalPath: string, deps:
   const waiting = () => listItems(db).filter((i) => i.jobId === jobId && i.status === "todo");
   for (let item = waiting()[0]; item; item = waiting()[0]) {
     if (delay) await new Promise((r) => setTimeout(r, delay));
+    // A client may answer while the run is going, so what they said is read before the next message.
+    await readReplies(db, deps);
     if (statusOf(db, jobId) === "stopped") return;
     let status = "done", note = "";
     try { note = await runItem(db, item, journal, deps); }
@@ -192,6 +195,10 @@ export async function runJob(db: d.Db, jobId: string, journalPath: string, deps:
 /** One pass over all pending work. Everything it needs is on disk, so it can be run again after any crash. */
 export async function tick(db: d.Db, journalPath: string, deps: Deps = {}): Promise<void> {
   for (const job of listJobs(db).filter((j) => j.status === "ready")) await runJob(db, job.id, journalPath, deps);
+  await readReplies(db, deps);
+}
+
+async function readReplies(db: d.Db, deps: Deps): Promise<void> {
   for (let reply = d.nextReply(db); reply; reply = d.nextReply(db)) {
     d.finishReply(db, reply.id, await handleReply(db, reply, deps));
     checkpoint("reply_done");

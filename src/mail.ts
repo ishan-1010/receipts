@@ -52,6 +52,7 @@ function stale(db: Db, inv: d.Invoice, receipt: { template: string; amountPaise:
     if (left <= 0) return "paid since this was written";
     if (!chase) continue;
     if (now.status !== "open") return `invoice is now ${now.status}`;
+    if (d.listQueue(db).some((q) => q.invoiceId === now.id && q.state === "pending" && q.kind !== "final_notice")) return "a reply is waiting for your review";
     if (now.pausedUntil && now.pausedUntil >= new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })) return "invoice is now paused";
     if (left !== line.amountPaise) return "balance changed since this was written";
   }
@@ -64,9 +65,12 @@ export async function deliver(db: Db, business: Business, cfg: MailConfig, now =
     LEFT JOIN deliveries r ON r.key = o.key WHERE r.key IS NULL OR (r.status = 'retry' AND r.nextAt <= ?) ORDER BY o.sentAt, o.key`).all(now) as any[];
   for (const m of due) {
     const inv = d.getInvoice(db, m.invoiceId)!;
+    const receipt = JSON.parse(m.receipt);
+    // Held, not skipped: once the reply is read, the checks below decide.
+    if (CHASES.includes(receipt.template) && (receipt.lines ?? [{ invoice: inv.id }]).some((l: { invoice: string }) => d.unreadReply(db, l.invoice))) continue;
     const skip = !m.status && now - Date.parse(m.sentAt) > HOUR ? "written before email was connected"
       : !inv.email ? "no email address for this client"
-      : stale(db, inv, JSON.parse(m.receipt));
+      : stale(db, inv, receipt);
     if (skip) { record(db, { key: m.key, status: "skipped", detail: skip }); continue; }
     const attempts = (m.attempts ?? 0) + 1, firstAt = m.firstAt || now;
     // The provider forgets idempotency keys after a day; sending again after that could repeat the email.

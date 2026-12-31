@@ -100,3 +100,17 @@ test("contacts are checked and Indian mobile numbers get the country code", () =
   assert.equal(d.getInvoice(db, "A")!.phone, "919876543210");
   assert.equal(importCsv(db, "invoice_id,client,amount,due_date\nD,Di,10,2026-12-01").added, 1);
 });
+
+test("a reminder is not emailed while the client's reply is unread or waiting for the owner", async () => {
+  const db = setup(), { calls, fetcher } = fake();
+  d.receiveReply(db, { id: "r1", invoiceId: "A1", text: "already paid" });
+  await mail.deliver(db, biz, cfg, Date.now(), fetcher);
+  assert.equal(calls.length, 0);
+  assert.equal(mail.deliveries(db).length, 0); // only held back until it is read
+  d.queueOwner(db, { sourceId: "r1", invoiceId: "A1", kind: "mark_paid", reason: "already paid" });
+  d.finishReply(db, "r1", "paid_claim");
+  await mail.deliver(db, biz, cfg, Date.now(), fetcher);
+  assert.equal(calls.length, 0);
+  assert.equal(status(db).status, "skipped");
+  assert.match(status(db).detail, /reply/);
+});
